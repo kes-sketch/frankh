@@ -36,6 +36,7 @@ export default function ChatWidget({ enabled, storeName, storeIcon }: ChatWidget
   const [guestName, setGuestName] = useState('');
   const [guestEmail, setGuestEmail] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (!enabled) return;
@@ -118,28 +119,46 @@ export default function ChatWidget({ enabled, storeName, storeIcon }: ChatWidget
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isOpen]);
 
-  const handleSend = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSend = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     if (!newMessage.trim() || !sessionId) return;
 
+    const contentToSend = newMessage.trim();
     const tempMsg = {
       id: 'temp-' + Date.now(),
       sessionId,
       sender: ChatSender.CUSTOMER,
-      content: newMessage,
+      content: contentToSend,
       createdAt: new Date(),
     } as ChatMessage;
 
     setMessages([...messages, tempMsg]);
     setNewMessage('');
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+    }
 
     let savedMsg: any = tempMsg;
     try {
-      savedMsg = await sendMessage(sessionId, guestId, tempMsg.content);
+      savedMsg = await sendMessage(sessionId, guestId, contentToSend);
     } catch (e) {
       console.error('Send message failed', e);
     }
     setMessages(prev => prev.map(m => m.id === tempMsg.id ? savedMsg : m));
+  };
+
+  const handleTextareaChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setNewMessage(e.target.value);
+    const textarea = e.target;
+    textarea.style.height = 'auto';
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 120)}px`;
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSend();
+    }
   };
 
   if (!enabled || pathname?.startsWith('/admin')) return null;
@@ -231,7 +250,7 @@ export default function ChatWidget({ enabled, storeName, storeIcon }: ChatWidget
                   const isCustomer = msg.sender === ChatSender.CUSTOMER;
                   return (
                     <div key={msg.id} className={`flex flex-col ${isCustomer ? 'items-end' : 'items-start'}`}>
-                      <div className={`max-w-[85%] rounded-2xl px-4 py-2 text-sm shadow-sm ${isCustomer ? 'bg-red-600 text-white rounded-br-none' : 'bg-white text-gray-800 border border-gray-100 rounded-bl-none'
+                      <div className={`max-w-[85%] rounded-2xl px-4 py-2 text-sm shadow-sm whitespace-pre-wrap break-words leading-relaxed ${isCustomer ? 'bg-red-600 text-white rounded-br-none' : 'bg-white text-gray-800 border border-gray-100 rounded-bl-none'
                         }`}>
                         {msg.content}
                       </div>
@@ -246,18 +265,20 @@ export default function ChatWidget({ enabled, storeName, storeIcon }: ChatWidget
 
               {/* Input */}
               <div className="p-3 bg-white border-t border-gray-100">
-                <form onSubmit={handleSend} className="flex items-center gap-2">
-                  <input
-                    type="text"
+                <form onSubmit={handleSend} className="flex items-end gap-2">
+                  <textarea
+                    ref={textareaRef}
                     value={newMessage}
-                    onChange={(e) => setNewMessage(e.target.value)}
+                    onChange={handleTextareaChange}
+                    onKeyDown={handleKeyDown}
                     placeholder={t('your_message')}
-                    className="flex-1 bg-gray-50 border border-gray-200 rounded-full px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-transparent transition"
+                    rows={1}
+                    className="flex-1 bg-gray-50 border border-gray-200 rounded-2xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-transparent transition resize-none max-h-32 min-h-[40px] leading-relaxed"
                   />
                   <button
                     type="submit"
                     disabled={!newMessage.trim()}
-                    className="bg-red-600 text-white p-2 rounded-full hover:bg-red-700 disabled:opacity-50 disabled:hover:bg-red-600 transition flex items-center justify-center"
+                    className="bg-red-600 text-white p-2.5 rounded-full hover:bg-red-700 disabled:opacity-50 disabled:hover:bg-red-600 transition flex items-center justify-center shrink-0 h-[40px] w-[40px] cursor-pointer"
                   >
                     <svg className="w-5 h-5 rotate-90" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" /></svg>
                   </button>

@@ -26,6 +26,7 @@ export default function AdminChatClient({ initialSessions }: { initialSessions: 
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'OPEN' | 'CLOSED'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Poll for sessions list (every 5 seconds)
   useEffect(() => {
@@ -72,8 +73,8 @@ export default function AdminChatClient({ initialSessions }: { initialSessions: 
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  const handleSend = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSend = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     if (!newMessage.trim() || !activeSessionId || isSending) return;
 
     const contentToSend = newMessage.trim();
@@ -89,6 +90,9 @@ export default function AdminChatClient({ initialSessions }: { initialSessions: 
 
     setMessages((prev) => [...prev, tempMsg]);
     setNewMessage('');
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+    }
 
     try {
       const savedMsg = await sendAdminMessage(activeSessionId, contentToSend);
@@ -100,6 +104,20 @@ export default function AdminChatClient({ initialSessions }: { initialSessions: 
       alert('Erreur lors de l\'envoi du message.');
     } finally {
       setIsSending(false);
+    }
+  };
+
+  const handleTextareaChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setNewMessage(e.target.value);
+    const textarea = e.target;
+    textarea.style.height = 'auto';
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 160)}px`;
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSend();
     }
   };
 
@@ -395,20 +413,22 @@ export default function AdminChatClient({ initialSessions }: { initialSessions: 
             </div>
 
             {/* Input Bar */}
-            <div className="p-3.5 bg-white border-t border-gray-200">
-              <form onSubmit={handleSend} className="flex items-center gap-2">
-                <input
-                  type="text"
+            <div className="p-3 bg-white border-t border-gray-200">
+              <form onSubmit={handleSend} className="flex items-end gap-2">
+                <textarea
+                  ref={textareaRef}
                   value={newMessage}
-                  onChange={(e) => setNewMessage(e.target.value)}
-                  placeholder={t('write_reply') || 'Schreibe eine Antwort...'}
+                  onChange={handleTextareaChange}
+                  onKeyDown={handleKeyDown}
+                  placeholder={t('write_reply') || 'Schreibe eine Antwort... (Shift + Enter für neue Zeile)'}
                   disabled={isSending}
-                  className="flex-1 px-4 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-orange-500 bg-white"
+                  rows={1}
+                  className="flex-1 px-4 py-2 text-sm border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-orange-500 bg-white resize-none max-h-40 min-h-[40px] leading-relaxed transition-all"
                 />
                 <button
                   type="submit"
                   disabled={!newMessage.trim() || isSending}
-                  className="bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white px-6 py-2 rounded-lg text-sm font-semibold transition shadow-xs"
+                  className="bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white px-6 py-2 rounded-xl text-sm font-semibold transition shadow-xs h-[40px] shrink-0 flex items-center justify-center cursor-pointer"
                 >
                   {t('send') || 'Senden'}
                 </button>
