@@ -250,13 +250,7 @@ export default function Header({
             {topBarLinks && topBarLinks.length > 0 && (
               <div className="hidden lg:flex items-center space-x-5">
                 {topBarLinks
-                  .filter(link => !link.label.toLowerCase().includes('store') && !link.url.includes('store-locator'))
-                  .map(link => {
-                    if (link.label.toLowerCase().includes('order') || link.label.toLowerCase().includes('track') || link.url.includes('order-tracking')) {
-                      return { ...link, label: 'Rastrear Encomenda' };
-                    }
-                    return link;
-                  })
+                  .filter(link => link && link.label && !link.url?.includes('store-locator'))
                   .map((link, idx) => (
                     <Link
                       key={idx}

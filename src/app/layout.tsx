@@ -135,7 +135,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   } catch (e) { }
 
   const defaultTopBarLinks = [
-    { label: 'Rastrear Encomenda', icon: 'truck', url: '/order-tracking' },
+    { label: 'Bestellung verfolgen', icon: 'truck', url: '/order-tracking' },
   ];
   let topBarLinks = defaultTopBarLinks;
   try {
@@ -144,15 +144,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     }
   } catch (e) { }
 
-  // Remove Store location and ensure Order Tracking is in Portuguese
   topBarLinks = (topBarLinks || [])
-    .filter((link: any) => !link.label?.toLowerCase().includes('store') && !link.url?.includes('store-locator'))
-    .map((link: any) => {
-      if (link.label?.toLowerCase().includes('order') || link.label?.toLowerCase().includes('track') || link.url?.includes('order-tracking')) {
-        return { ...link, label: 'Rastrear Encomenda' };
-      }
-      return link;
-    });
+    .filter((link: any) => link && link.label && !link.url?.includes('store-locator'));
 
   const { newCount: newProductsCount, hotCount: hotProductsCount, saleCount: saleProductsCount } = await getCachedProductCounts();
 
