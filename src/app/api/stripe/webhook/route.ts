@@ -51,7 +51,7 @@ export async function POST(request: Request) {
     }
 
     // Verify webhook signature
-    const stripe = new Stripe(stripeSecretSetting.value);
+    const stripe = new Stripe(stripeSecretSetting.value.trim());
 
     let event;
     try {
@@ -125,6 +125,48 @@ export async function POST(request: Request) {
 
       if (updated.count === 1) {
         // Trigger post-payment logic (emails, stock, notifications)
+        const { finalizeOrder } = await import('@/lib/orderFinalizer');
+        await finalizeOrder(orderId);
+      }
+
+      return NextResponse.json({ received: true });
+    }
+
+    // Handle inline Stripe Elements PaymentIntent success
+    if (event.type === 'payment_intent.succeeded') {
+      const paymentIntent = event.data.object as Stripe.PaymentIntent;
+      const orderId = paymentIntent.metadata?.orderId;
+
+      if (!orderId) {
+        return NextResponse.json({ received: true });
+      }
+
+      const order = await prisma.order.findUnique({ where: { id: orderId } });
+      if (!order) {
+        return NextResponse.json({ error: 'Order not found' }, { status: 404 });
+      }
+
+      if (order.stripeSessionId && order.stripeSessionId !== paymentIntent.id) {
+        return NextResponse.json({ error: 'PaymentIntent mismatch' }, { status: 400 });
+      }
+
+      const currencySetting = await prisma.setting.findUnique({ where: { key: 'currency' } });
+      const expectedCurrency = (currencySetting?.value || 'EUR').toLowerCase();
+      if (paymentIntent.currency && paymentIntent.currency.toLowerCase() !== expectedCurrency) {
+        return NextResponse.json({ error: 'Currency mismatch' }, { status: 400 });
+      }
+
+      const expectedCents = Math.round(order.total * 100);
+      if (typeof paymentIntent.amount_received === 'number' && paymentIntent.amount_received < expectedCents - 2) {
+        return NextResponse.json({ error: 'Amount mismatch' }, { status: 400 });
+      }
+
+      const updated = await prisma.order.updateMany({
+        where: { id: orderId, status: 'PENDING' },
+        data: { status: 'PAID', stripeSessionId: paymentIntent.id },
+      });
+
+      if (updated.count === 1) {
         const { finalizeOrder } = await import('@/lib/orderFinalizer');
         await finalizeOrder(orderId);
       }

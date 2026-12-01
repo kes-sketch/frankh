@@ -17,6 +17,7 @@ export default async function CheckoutPage() {
     ENABLE_PAYPAL: settings.ENABLE_PAYPAL !== undefined ? settings.ENABLE_PAYPAL : 'true',
     ENABLE_BANK_TRANSFER: settings.ENABLE_BANK_TRANSFER !== undefined ? settings.ENABLE_BANK_TRANSFER : 'true',
     BANK_TRANSFER_CHECKOUT_MESSAGE: settings.BANK_TRANSFER_CHECKOUT_MESSAGE || '',
+    STRIPE_PUBLIC_KEY: (settings.STRIPE_PUBLIC_KEY || '').trim(),
   };
 
   return (

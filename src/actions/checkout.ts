@@ -69,7 +69,13 @@ export async function validateCoupon(code: string, customerEmail?: string) {
 }
 
 
-export async function processCheckout(formData: FormData, cartItems: any[], finalTotal: number, paymentMethod: string) {
+export async function processCheckout(
+  formData: FormData,
+  cartItems: any[],
+  finalTotal: number,
+  paymentMethod: string,
+  options?: { stripeInline?: boolean }
+) {
   try {
     const ip = await getClientIp();
     const rl = await checkRateLimit(`checkout_${ip}`, 10, 60); // 10 checkouts per min
@@ -327,7 +333,7 @@ export async function processCheckout(formData: FormData, cartItems: any[], fina
     // ===== PRE-VALIDATE PAYMENT GATEWAY CONFIGURATION BEFORE CREATING ORDER =====
     // If a gateway is missing credentials, do NOT create a ghost order in DB!
     if (paymentMethod === 'STRIPE') {
-      const stripeSecretKey = settingsMap['STRIPE_SECRET_KEY'];
+      const stripeSecretKey = (settingsMap['STRIPE_SECRET_KEY'] || '').trim();
       if (!stripeSecretKey || !stripeSecretKey.startsWith('sk_')) {
         // Trigger live supervision alert (email + in-app)
         const { sendAdminAlertEmail } = await import('@/lib/mailer');
@@ -411,67 +417,96 @@ export async function processCheckout(formData: FormData, cartItems: any[], fina
 
     // ===== PAYMENT METHOD HANDLING =====
     if (paymentMethod === 'STRIPE') {
-      const stripeSecretKey = settingsMap['STRIPE_SECRET_KEY'];
+      const stripeSecretKey = (settingsMap['STRIPE_SECRET_KEY'] || '').trim();
       try {
         const { default: Stripe } = await import('stripe');
-      const stripe = new Stripe(stripeSecretKey);
-      const currency = storeCurrencyCode.toLowerCase();
+        const stripe = new Stripe(stripeSecretKey);
+        const currency = storeCurrencyCode.toLowerCase();
 
-      const lineItems: any[] = verifiedItems.map(item => ({
-        price_data: {
-          currency,
-          product_data: {
-            name: item.title,
-            images: item.image && /^https:\/\//.test(item.image) ? [item.image] : [],
-          },
-          unit_amount: Math.round(item.price * 100),
-        },
-        quantity: item.quantity,
-      }));
+        // Inline Stripe Elements flow (PaymentIntent directly inside /checkout)
+        if (options?.stripeInline) {
+          const amountCents = Math.round(verifiedTotal * 100);
+          const paymentIntent = await stripe.paymentIntents.create({
+            amount: amountCents,
+            currency,
+            payment_method_types: ['card'],
+            receipt_email: email || user.email,
+            description: `Bestellung #${order.id.split('-')[0].toUpperCase()}`,
+            metadata: {
+              orderId: order.id,
+              customerEmail: email || user.email,
+            },
+          });
 
-      // Charge shipping (amount paid == order total)
-      if (shippingRate > 0) {
-        lineItems.push({
+          await prisma.order.update({
+            where: { id: order.id },
+            data: { stripeSessionId: paymentIntent.id },
+          });
+
+          return {
+            success: true,
+            orderId: order.id,
+            clientSecret: paymentIntent.client_secret,
+            paymentIntentId: paymentIntent.id,
+          };
+        }
+
+        // Hosted Stripe Checkout fallback flow
+        const lineItems: any[] = verifiedItems.map(item => ({
           price_data: {
             currency,
-            product_data: { name: `Versand (${validZone.methods[0].type})` },
-            unit_amount: Math.round(shippingRate * 100),
+            product_data: {
+              name: item.title,
+              images: item.image && /^https:\/\//.test(item.image) ? [item.image] : [],
+            },
+            unit_amount: Math.round(item.price * 100),
           },
-          quantity: 1,
+          quantity: item.quantity,
+        }));
+
+        // Charge shipping (amount paid == order total)
+        if (shippingRate > 0) {
+          lineItems.push({
+            price_data: {
+              currency,
+              product_data: { name: `Versand (${selectedShippingMethod.type})` },
+              unit_amount: Math.round(shippingRate * 100),
+            },
+            quantity: 1,
+          });
+        }
+
+        // Apply the server-verified coupon discount on Stripe as well
+        let discounts: any[] | undefined;
+        const discountCents = Math.round(discountAmount * 100);
+        if (discountCents > 0) {
+          const stripeCoupon = await stripe.coupons.create({
+            amount_off: discountCents,
+            currency,
+            duration: 'once',
+            max_redemptions: 1,
+            name: couponCode ? `Gutschein ${couponCode.toUpperCase()}` : 'Rabatt',
+          });
+          discounts = [{ coupon: stripeCoupon.id }];
+        }
+
+        const session = await stripe.checkout.sessions.create({
+          payment_method_types: ['card'],
+          line_items: lineItems,
+          ...(discounts ? { discounts } : {}),
+          mode: 'payment',
+          success_url: `${baseUrl}/checkout/success?orderId=${order.id}`,
+          cancel_url: `${baseUrl}/checkout?error=stripe_cancelled&method=STRIPE`,
+          client_reference_id: order.id,
+          customer_email: user.email,
         });
-      }
 
-      // Apply the server-verified coupon discount on Stripe as well
-      let discounts: any[] | undefined;
-      const discountCents = Math.round(discountAmount * 100);
-      if (discountCents > 0) {
-        const stripeCoupon = await stripe.coupons.create({
-          amount_off: discountCents,
-          currency,
-          duration: 'once',
-          max_redemptions: 1,
-          name: couponCode ? `Gutschein ${couponCode.toUpperCase()}` : 'Rabatt',
+        await prisma.order.update({
+          where: { id: order.id },
+          data: { stripeSessionId: session.id }
         });
-        discounts = [{ coupon: stripeCoupon.id }];
-      }
 
-      const session = await stripe.checkout.sessions.create({
-        payment_method_types: ['card'],
-        line_items: lineItems,
-        ...(discounts ? { discounts } : {}),
-        mode: 'payment',
-        success_url: `${baseUrl}/checkout/success?orderId=${order.id}`,
-        cancel_url: `${baseUrl}/checkout?error=stripe_cancelled&method=STRIPE`,
-        client_reference_id: order.id,
-        customer_email: user.email,
-      });
-
-      await prisma.order.update({
-        where: { id: order.id },
-        data: { stripeSessionId: session.id }
-      });
-
-      return { success: true, orderId: order.id, redirectUrl: session.url };
+        return { success: true, orderId: order.id, redirectUrl: session.url };
       } catch (stripeErr: any) {
         console.error("Stripe payment error:", stripeErr);
         return {
@@ -550,5 +585,80 @@ export async function processCheckout(formData: FormData, cartItems: any[], fina
   } catch (error: any) {
     console.error("Checkout error:", error);
     return { error: "Bei der Bearbeitung Ihrer Bestellung ist ein Fehler aufgetreten. Bitte versuchen Sie es erneut." };
+  }
+}
+
+/**
+ * Verifies a Stripe PaymentIntent server-side after inline Elements confirmation,
+ * atomically marks the order as PAID, and runs finalizeOrder (emails, stock, notifications).
+ */
+export async function confirmStripePaymentIntent(orderId: string, paymentIntentId: string) {
+  try {
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    if (!orderId || !uuidRegex.test(orderId) || !paymentIntentId || !paymentIntentId.startsWith('pi_')) {
+      return { error: "Ungültige Zahlungsreferenz." };
+    }
+
+    const order = await prisma.order.findUnique({ where: { id: orderId } });
+    if (!order) {
+      return { error: "Bestellung nicht gefunden." };
+    }
+
+    // Already paid (e.g. webhook beat client redirect)
+    if (order.status === 'PAID') {
+      return { success: true, orderId: order.id };
+    }
+
+    if (order.stripeSessionId && order.stripeSessionId !== paymentIntentId) {
+      return { error: "Zahlungsreferenz stimmt nicht mit der Bestellung überein." };
+    }
+
+    const [stripeSecretSetting, currencySetting] = await Promise.all([
+      prisma.setting.findUnique({ where: { key: 'STRIPE_SECRET_KEY' } }),
+      prisma.setting.findUnique({ where: { key: 'currency' } }),
+    ]);
+
+    const stripeSecretKey = (stripeSecretSetting?.value || '').trim();
+    if (!stripeSecretKey || !stripeSecretKey.startsWith('sk_')) {
+      return { error: "Stripe ist nicht konfiguriert." };
+    }
+
+    const { default: Stripe } = await import('stripe');
+    const stripe = new Stripe(stripeSecretKey);
+    const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId);
+
+    if (paymentIntent.status !== 'succeeded') {
+      return { error: "Die Zahlung wurde noch nicht bestätigt." };
+    }
+
+    if (paymentIntent.metadata?.orderId && paymentIntent.metadata.orderId !== order.id) {
+      return { error: "Bestellzuordnung ungültig." };
+    }
+
+    const expectedCurrency = (currencySetting?.value || 'EUR').toLowerCase();
+    if (paymentIntent.currency && paymentIntent.currency.toLowerCase() !== expectedCurrency) {
+      return { error: "Währung stimmt nicht überein." };
+    }
+
+    const expectedCents = Math.round(order.total * 100);
+    if (typeof paymentIntent.amount_received === 'number' && paymentIntent.amount_received < expectedCents - 2) {
+      return { error: "Bezahlter Betrag stimmt nicht überein." };
+    }
+
+    // Atomic idempotent transition PENDING -> PAID
+    const updated = await prisma.order.updateMany({
+      where: { id: order.id, status: 'PENDING' },
+      data: { status: 'PAID', stripeSessionId: paymentIntent.id },
+    });
+
+    if (updated.count === 1) {
+      const { finalizeOrder } = await import('@/lib/orderFinalizer');
+      await finalizeOrder(order.id);
+    }
+
+    return { success: true, orderId: order.id };
+  } catch (error: any) {
+    console.error("[confirmStripePaymentIntent] Error:", error);
+    return { error: "Fehler bei der Zahlungsbestätigung. Bitte kontaktieren Sie den Support." };
   }
 }

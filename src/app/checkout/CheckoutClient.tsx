@@ -1,10 +1,14 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCartStore } from '@/store/cartStore';
 import Link from 'next/link';
-import { processCheckout, validateCoupon } from '@/actions/checkout';
+import {
+  processCheckout,
+  validateCoupon,
+  confirmStripePaymentIntent,
+} from '@/actions/checkout';
 import { useCurrency } from '@/components/CurrencyProvider';
 import { useTranslations } from 'next-intl';
 import {
@@ -12,6 +16,10 @@ import {
   getEligibleShippingMethods,
   isFreeShippingMethod,
 } from '@/lib/shipping';
+import {
+  StripeCardFields,
+  type StripeCardHandle,
+} from '@/components/checkout/StripeCardFields';
 
 interface CheckoutClientProps {
   settings: {
@@ -19,6 +27,7 @@ interface CheckoutClientProps {
     ENABLE_PAYPAL: string;
     ENABLE_BANK_TRANSFER: string;
     BANK_TRANSFER_CHECKOUT_MESSAGE?: string;
+    STRIPE_PUBLIC_KEY?: string;
   };
   zones: Array<{
     name: string;
@@ -108,6 +117,16 @@ export default function CheckoutClient({ settings, zones }: CheckoutClientProps)
   const enableBankTransfer = settings.ENABLE_BANK_TRANSFER !== 'false';
   const enableStripe = settings.ENABLE_STRIPE !== 'false';
   const enablePaypal = settings.ENABLE_PAYPAL !== 'false';
+  const stripePublicKey = (settings.STRIPE_PUBLIC_KEY || '').trim();
+  const hasInlineStripe = enableStripe && stripePublicKey.startsWith('pk_');
+  const stripeCardRef = useRef<StripeCardHandle | null>(null);
+  const [stripeCardError, setStripeCardError] = useState<string | null>(null);
+  const [pendingStripeIntent, setPendingStripeIntent] = useState<{
+    orderId: string;
+    clientSecret: string;
+    paymentIntentId: string;
+    totalSnapshot: number;
+  } | null>(null);
   
   const defaultPaymentMethod = enableBankTransfer ? 'BANK_TRANSFER' : enableStripe ? 'STRIPE' : enablePaypal ? 'PAYPAL' : '';
   const [paymentMethod, setPaymentMethod] = useState<string>(defaultPaymentMethod);
@@ -179,19 +198,125 @@ export default function CheckoutClient({ settings, zones }: CheckoutClientProps)
       alert(t('select_payment'));
       return;
     }
+
+    // Inline Stripe Elements flow: validate card fields before creating order
+    if (paymentMethod === 'STRIPE' && hasInlineStripe) {
+      setStripeCardError(null);
+      const validationError = stripeCardRef.current?.validateComplete();
+      if (validationError) {
+        setStripeCardError(validationError);
+        return;
+      }
+    }
     
     setIsProcessing(true);
     setFallbackModal(null);
+    setStripeCardError(null);
     
     const formData = new FormData(e.currentTarget);
     if (coupon) {
       formData.append('couponCode', coupon.code);
     }
+
+    // Inline Stripe Elements PaymentIntent flow
+    if (paymentMethod === 'STRIPE' && hasInlineStripe) {
+      try {
+        let orderId: string;
+        let clientSecret: string;
+
+        // Reuse existing PaymentIntent if retrying after a card decline with unchanged total
+        if (pendingStripeIntent && Math.abs(pendingStripeIntent.totalSnapshot - finalTotal) < 0.01) {
+          orderId = pendingStripeIntent.orderId;
+          clientSecret = pendingStripeIntent.clientSecret;
+        } else {
+          const res: any = await processCheckout(formData, cart, finalTotal, 'STRIPE', {
+            stripeInline: true,
+          });
+
+          if (res.error) {
+            if (res.error === 'payment_unavailable') {
+              const fallback = res.fallbackPaymentMethod || (enableBankTransfer ? 'BANK_TRANSFER' : '');
+              if (fallback) {
+                setFallbackModal({
+                  unavailableMethod: res.unavailableMethod || 'STRIPE',
+                  fallbackMethod: fallback,
+                });
+                setIsProcessing(false);
+                return;
+              }
+            }
+            setStripeCardError(res.error);
+            setIsProcessing(false);
+            return;
+          }
+
+          if (!res.clientSecret || !res.orderId) {
+            setStripeCardError('Stripe-Zahlung konnte nicht initialisiert werden. Bitte versuchen Sie es erneut.');
+            setIsProcessing(false);
+            return;
+          }
+
+          orderId = res.orderId;
+          clientSecret = res.clientSecret;
+          setPendingStripeIntent({
+            orderId,
+            clientSecret,
+            paymentIntentId: res.paymentIntentId || '',
+            totalSnapshot: finalTotal,
+          });
+        }
+
+        const firstName = String(formData.get('firstName') || '').trim();
+        const lastName = String(formData.get('lastName') || '').trim();
+        const email = String(formData.get('email') || '').trim();
+        const phone = String(formData.get('phone') || '').trim();
+        const address1 = String(formData.get('address1') || '').trim();
+        const address2 = String(formData.get('address2') || '').trim();
+        const city = String(formData.get('city') || '').trim();
+        const postalCode = String(formData.get('postalCode') || '').trim();
+
+        const confirmRes = await stripeCardRef.current!.confirmCardPayment(clientSecret, {
+          name: `${firstName} ${lastName}`.trim() || undefined,
+          email: email || undefined,
+          phone: phone || undefined,
+          address: {
+            line1: address1 || undefined,
+            line2: address2 || undefined,
+            city: city || undefined,
+            postal_code: postalCode || undefined,
+          },
+        });
+
+        if (confirmRes.error || !confirmRes.paymentIntentId) {
+          setStripeCardError(confirmRes.error || 'Kartenzahlung fehlgeschlagen.');
+          setIsProcessing(false);
+          return;
+        }
+
+        // Verify payment server-side & finalize order (mark PAID, send emails, decrement stock)
+        const serverConfirm = await confirmStripePaymentIntent(orderId, confirmRes.paymentIntentId);
+        if (serverConfirm.error) {
+          setStripeCardError(serverConfirm.error);
+          setIsProcessing(false);
+          return;
+        }
+
+        setPendingStripeIntent(null);
+        clearCart();
+        router.push('/checkout/success?orderId=' + orderId);
+        return;
+      } catch (err) {
+        console.error('Inline Stripe checkout error:', err);
+        setStripeCardError('Ein Fehler ist bei der Kartenzahlung aufgetreten. Bitte versuchen Sie es erneut.');
+        setIsProcessing(false);
+        return;
+      }
+    }
     
-    const res = await processCheckout(formData, cart, finalTotal, paymentMethod as any);
+    const res: any = await processCheckout(formData, cart, finalTotal, paymentMethod as any);
     
     if (res.error) {
-      if (res.error === 'payment_unavailable' || paymentMethod === 'STRIPE' || paymentMethod === 'PAYPAL') {
+      if (res.error === 'payment_unavailable') {
         const fallback = res.fallbackPaymentMethod || (enableBankTransfer ? 'BANK_TRANSFER' : '');
         if (fallback) {
           setFallbackModal({
@@ -735,9 +860,17 @@ export default function CheckoutClient({ settings, zones }: CheckoutClientProps)
                   </label>
                   {paymentMethod === 'STRIPE' && (
                     <div className="p-4 bg-gray-50 text-sm text-gray-600">
-                      <p className="bg-gray-200/50 p-4 rounded text-gray-600">
-                        {t('stripe_msg')}
-                      </p>
+                      {hasInlineStripe ? (
+                        <StripeCardFields
+                          ref={stripeCardRef}
+                          publishableKey={stripePublicKey}
+                          externalError={stripeCardError}
+                        />
+                      ) : (
+                        <p className="bg-gray-200/50 p-4 rounded text-gray-600">
+                          {t('stripe_msg')}
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>
