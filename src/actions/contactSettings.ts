@@ -2,31 +2,11 @@
 
 import prisma from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth';
-import { revalidatePath } from 'next/cache';
+import { revalidatePath, updateTag } from 'next/cache';
+import { getCachedSettings } from '@/lib/cache';
 
 export async function getContactSettings() {
-  const settings = await prisma.setting.findMany({
-    where: {
-      key: {
-        in: [
-          'CONTACT_TITLE',
-          'CONTACT_TEXT',
-          'CONTACT_SLUG',
-          'CONTACT_ADDRESS',
-          'CONTACT_PHONE',
-          'CONTACT_EMAIL_DISPLAY',
-          'CONTACT_FORM_RECIPIENT',
-          'CONTACT_BOTTOM_TEXT',
-          'CONTACT_PHONE_PLACEHOLDER'
-        ]
-      }
-    }
-  });
-
-  const settingsMap = settings.reduce((acc: any, setting) => {
-    acc[setting.key] = setting.value;
-    return acc;
-  }, {});
+  const settingsMap = await getCachedSettings();
 
   return {
     title: settingsMap.CONTACT_TITLE !== undefined ? settingsMap.CONTACT_TITLE : 'Verarbeitung personenbezogener Daten',
@@ -75,6 +55,7 @@ export async function updateContactSettings(data: {
       });
     }
 
+    updateTag('settings');
     revalidatePath('/contact');
     revalidatePath('/admin/pages/contact');
     

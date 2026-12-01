@@ -6,8 +6,8 @@ import SettingsSidebar from '@/components/admin/SettingsSidebar';
 export const dynamic = 'force-dynamic';
 
 export default async function SettingsLayout({ children }: { children: React.ReactNode }) {
-  // 1. Check if an admin exists in the database
-  const adminCount = await prisma.user.count({ where: { role: 'ADMIN' } });
+  // 1. Check if an admin with password exists in the database
+  const adminCount = await prisma.user.count({ where: { role: 'ADMIN', passwordHash: { not: null } } });
   if (adminCount === 0) {
     redirect('/admin/setup');
   }

@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from 'next/server'
-import { updateSession } from '@/utils/supabase/middleware'
+import { hasValidSessionCookie } from '@/utils/supabase/middleware'
 import { Ratelimit } from '@upstash/ratelimit'
 import { Redis } from '@upstash/redis'
 
@@ -62,14 +62,9 @@ export async function middleware(request: NextRequest) {
     }
   }
 
-  // 2. Check for active Supabase session cookie
-  const hasSession = request.cookies.getAll().some(c => c.name.startsWith('sb-') && c.name.endsWith('-auth-token'))
-
-  // Only refresh session via Supabase network call if an auth token actually exists
-  // Eliminates 100% of useless Supabase Auth egress on anonymous visitors & web crawlers
-  const response = hasSession 
-    ? await updateSession(request)
-    : NextResponse.next({ request })
+  // 2. Check for active signed session cookie (100% local, zero external auth calls)
+  const hasSession = hasValidSessionCookie(request)
+  const response = NextResponse.next({ request })
 
   // Custom route protection logic
   const url = request.nextUrl.clone()

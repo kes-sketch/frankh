@@ -28,20 +28,21 @@ export default function AdminChatClient({ initialSessions }: { initialSessions: 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // Poll for sessions list (every 5 seconds)
+  // Poll for sessions list (every 15s, paused when tab is hidden)
   useEffect(() => {
     const interval = setInterval(async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const freshSessions = await getAdminSessions();
         setSessions(freshSessions);
       } catch (err) {
         console.error('Polling sessions failed', err);
       }
-    }, 5000);
+    }, 15000);
     return () => clearInterval(interval);
   }, []);
 
-  // Fetch and poll messages for the active session (every 3 seconds)
+  // Fetch and poll messages for the active session (every 8s, paused when tab is hidden)
   useEffect(() => {
     if (!activeSessionId) {
       setMessages([]);
@@ -49,7 +50,8 @@ export default function AdminChatClient({ initialSessions }: { initialSessions: 
     }
 
     let isMounted = true;
-    const fetchMessages = async () => {
+    const fetchMessages = async (force = false) => {
+      if (!force && typeof document !== 'undefined' && document.hidden) return;
       try {
         const msgs = await getAdminSessionMessages(activeSessionId);
         if (isMounted) {
@@ -60,8 +62,8 @@ export default function AdminChatClient({ initialSessions }: { initialSessions: 
       }
     };
 
-    fetchMessages();
-    const interval = setInterval(fetchMessages, 3000);
+    fetchMessages(true);
+    const interval = setInterval(() => fetchMessages(false), 8000);
     return () => {
       isMounted = false;
       clearInterval(interval);
