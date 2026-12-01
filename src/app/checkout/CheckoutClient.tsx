@@ -7,6 +7,11 @@ import Link from 'next/link';
 import { processCheckout, validateCoupon } from '@/actions/checkout';
 import { useCurrency } from '@/components/CurrencyProvider';
 import { useTranslations } from 'next-intl';
+import {
+  getDefaultShippingZone,
+  getEligibleShippingMethods,
+  isFreeShippingMethod,
+} from '@/lib/shipping';
 
 interface CheckoutClientProps {
   settings: {
@@ -52,59 +57,53 @@ export default function CheckoutClient({ settings, zones }: CheckoutClientProps)
   }
 
   const currentSubtotal = Math.max(0, cartTotal - discountAmount);
-  
+  const defaultZone = getDefaultShippingZone(zones);
+
   const [selectedCountry, setSelectedCountry] = useState(
-    customShipping?.zoneName ? customShipping.zoneName : (zones.length > 0 ? zones[0].name : '')
+    customShipping?.zoneName ? customShipping.zoneName : (defaultZone ? defaultZone.name : '')
   );
   const [shippingCountry, setShippingCountry] = useState(
-    customShipping?.zoneName ? customShipping.zoneName : (zones.length > 0 ? zones[0].name : '')
+    customShipping?.zoneName ? customShipping.zoneName : (defaultZone ? defaultZone.name : '')
   );
   const [shipToDifferentAddress, setShipToDifferentAddress] = useState(false);
 
   const effectiveShippingCountry = shipToDifferentAddress ? shippingCountry : selectedCountry;
   const activeZone = zones.find(z => z.name === effectiveShippingCountry);
 
-  // Filter methods based on minOrderAmount (e.g. Kostenlose Lieferung only if subtotal >= minOrderAmount)
-  const activeMethods = (activeZone?.methods || []).filter(m => {
-    if (m.minOrderAmount && m.minOrderAmount > 0) {
-      return currentSubtotal >= m.minOrderAmount;
-    }
-    return true;
-  });
+  // Filter methods based on minOrderAmount AND hide standard shipping when free shipping is unlocked
+  const activeMethods = getEligibleShippingMethods(activeZone?.methods || [], currentSubtotal);
 
-  const [shippingMethodId, setShippingMethodId] = useState(
-    customShipping?.methodId || (activeMethods.length > 0 ? activeMethods[0].id : '')
-  );
+  const [shippingMethodId, setShippingMethodId] = useState(() => {
+    if (customShipping?.methodId && activeMethods.some(m => m.id === customShipping.methodId)) {
+      return customShipping.methodId;
+    }
+    return activeMethods.length > 0 ? activeMethods[0].id : '';
+  });
 
   useEffect(() => {
     if (customShipping?.zoneName && customShipping.zoneName !== selectedCountry) {
       setSelectedCountry(customShipping.zoneName);
     }
-    if (customShipping?.methodId) {
+
+    const newActiveZone = zones.find(z => z.name === effectiveShippingCountry);
+    const subtotal = Math.max(0, cartTotal - discountAmount);
+    const newMethods = getEligibleShippingMethods(newActiveZone?.methods || [], subtotal);
+
+    if (customShipping?.methodId && newMethods.some(m => m.id === customShipping.methodId)) {
       setShippingMethodId(customShipping.methodId);
       return;
     }
 
-    const newActiveZone = zones.find(z => z.name === effectiveShippingCountry);
-    const subtotal = Math.max(0, cartTotal - discountAmount);
-    const newMethods = (newActiveZone?.methods || []).filter(m => {
-      if (m.minOrderAmount && m.minOrderAmount > 0) {
-        return subtotal >= m.minOrderAmount;
-      }
-      return true;
-    });
-
     if (newMethods.length > 0) {
       const isCurrentStillEligible = newMethods.some(m => m.id === shippingMethodId);
       if (!isCurrentStillEligible) {
-        // If free shipping is available, pick it by default, else the first eligible method
-        const freeShippingMethod = newMethods.find(m => m.rate === 0 || m.type.toLowerCase().includes('kostenlos') || m.type.toLowerCase().includes('gratuite'));
+        const freeShippingMethod = newMethods.find(m => isFreeShippingMethod(m));
         setShippingMethodId(freeShippingMethod ? freeShippingMethod.id : newMethods[0].id);
       }
     } else {
       setShippingMethodId('');
     }
-  }, [effectiveShippingCountry, zones, customShipping, cartTotal, discountAmount, shippingMethodId]);
+  }, [effectiveShippingCountry, zones, customShipping, cartTotal, discountAmount, shippingMethodId, selectedCountry]);
   
   const enableBankTransfer = settings.ENABLE_BANK_TRANSFER !== 'false';
   const enableStripe = settings.ENABLE_STRIPE !== 'false';
@@ -119,8 +118,9 @@ export default function CheckoutClient({ settings, zones }: CheckoutClientProps)
   // appliedCoupon state removed, using coupon from cartStore
   const [couponError, setCouponError] = useState('');
 
-  const selectedMethod = activeMethods.find(m => m.id === shippingMethodId);
-  const shippingCost = selectedMethod ? selectedMethod.rate : (customShipping ? customShipping.rate : 0);
+  const selectedMethod = activeMethods.find(m => m.id === shippingMethodId) || activeMethods[0];
+  const effectiveShippingMethodId = selectedMethod ? selectedMethod.id : '';
+  const shippingCost = selectedMethod ? selectedMethod.rate : 0;
 
   const finalTotal = Math.max(0, cartTotal - discountAmount) + shippingCost;
 
@@ -660,7 +660,7 @@ export default function CheckoutClient({ settings, zones }: CheckoutClientProps)
                         type="radio" 
                         name="shippingMethod" 
                         value={method.id} 
-                        checked={shippingMethodId === method.id} 
+                        checked={effectiveShippingMethodId === method.id} 
                         onChange={() => setShippingMethodId(method.id)} 
                         className="text-orange-700 focus:ring-orange-500" 
                       />

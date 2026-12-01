@@ -1,8 +1,15 @@
 'use server';
 
 import prisma from '@/lib/prisma';
-import { revalidatePath } from 'next/cache';
+import { revalidatePath, updateTag } from 'next/cache';
 import { requireAdmin } from '@/lib/auth';
+
+function revalidateShippingCaches() {
+  updateTag('shipping');
+  revalidatePath('/admin/shipping');
+  revalidatePath('/checkout');
+  revalidatePath('/cart');
+}
 
 // --- ZONES ---
 
@@ -30,7 +37,7 @@ export async function createShippingZone(data: { name: string; isActive?: boolea
     const zone = await prisma.shippingZone.create({
       data,
     });
-    revalidatePath('/admin/shipping');
+    revalidateShippingCaches();
     return { success: true, zone };
   } catch (error: any) {
     console.error('Error creating shipping zone:', error);
@@ -45,7 +52,7 @@ export async function updateShippingZone(id: string, data: { name?: string; isAc
       where: { id },
       data,
     });
-    revalidatePath('/admin/shipping');
+    revalidateShippingCaches();
     return { success: true, zone };
   } catch (error: any) {
     console.error('Error updating shipping zone:', error);
@@ -59,7 +66,7 @@ export async function deleteShippingZone(id: string) {
     await prisma.shippingZone.delete({
       where: { id },
     });
-    revalidatePath('/admin/shipping');
+    revalidateShippingCaches();
     return { success: true };
   } catch (error: any) {
     console.error('Error deleting shipping zone:', error);
@@ -81,7 +88,7 @@ export async function addShippingMethod(zoneId: string, data: { type: string; ra
         isActive: data.isActive
       }
     });
-    revalidatePath('/admin/shipping');
+    revalidateShippingCaches();
     return { success: true, method };
   } catch (error: any) {
     console.error('Error adding shipping method:', error);
@@ -96,7 +103,7 @@ export async function updateShippingMethod(id: string, data: { type?: string; ra
       where: { id },
       data,
     });
-    revalidatePath('/admin/shipping');
+    revalidateShippingCaches();
     return { success: true, method };
   } catch (error: any) {
     console.error('Error updating shipping method:', error);
@@ -110,7 +117,7 @@ export async function deleteShippingMethod(id: string) {
     await prisma.shippingMethod.delete({
       where: { id },
     });
-    revalidatePath('/admin/shipping');
+    revalidateShippingCaches();
     return { success: true };
   } catch (error: any) {
     console.error('Error deleting shipping method:', error);

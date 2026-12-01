@@ -548,3 +548,37 @@ export const getCachedArticles = unstable_cache(
   ['public-articles-list'],
   { tags: ['articles'], revalidate: 3600 }
 );
+
+// Caching for active shipping zones & methods (used on /checkout and /cart)
+export const getCachedShippingZones = unstable_cache(
+  async () => {
+    const zones = await prisma.shippingZone.findMany({
+      where: { isActive: true },
+      select: {
+        id: true,
+        name: true,
+        methods: {
+          where: { isActive: true },
+          select: {
+            id: true,
+            type: true,
+            rate: true,
+            minOrderAmount: true,
+          },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
+      orderBy: { name: 'asc' },
+    });
+
+    // Put Deutschland first in the list for convenience
+    return [...zones].sort((a, b) => {
+      const aIsDe = a.name.trim().toLowerCase() === 'deutschland' ? 0 : 1;
+      const bIsDe = b.name.trim().toLowerCase() === 'deutschland' ? 0 : 1;
+      if (aIsDe !== bIsDe) return aIsDe - bIsDe;
+      return a.name.localeCompare(b.name);
+    });
+  },
+  ['active-shipping-zones'],
+  { tags: ['shipping'], revalidate: 3600 }
+);

@@ -3,6 +3,11 @@
 import prisma from '@/lib/prisma';
 import { createClient } from '@/utils/supabase/server';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
+import {
+  getEligibleShippingMethods,
+  isFreeShippingMethod,
+  isStandardShippingMethod,
+} from '@/lib/shipping';
 
 const ALLOWED_PAYMENT_METHODS = ['STRIPE', 'PAYPAL', 'BANK_TRANSFER'] as const;
 const MAX_CART_LINES = 50;
@@ -129,19 +134,17 @@ export async function processCheckout(formData: FormData, cartItems: any[], fina
 
     const validZone = await prisma.shippingZone.findFirst({
       where: { name: effectiveCountry, isActive: true },
-      include: { methods: { where: { id: shippingMethodId, isActive: true } } }
+      include: { methods: { where: { isActive: true } } }
     });
 
     if (!validZone) {
       return { error: "Diese Versandzone wird derzeit nicht beliefert." };
     }
 
-    if (!validZone.methods || validZone.methods.length === 0) {
+    let selectedShippingMethod = validZone.methods.find(m => m.id === shippingMethodId);
+    if (!selectedShippingMethod) {
       return { error: "Ungültige Versandmethode." };
     }
-
-    const selectedShippingMethod = validZone.methods[0];
-    const shippingRate = selectedShippingMethod.rate;
     
     // ===== SERVER-SIDE PRICE VERIFICATION =====
     // Never trust client-provided prices. Fetch real prices from database.
@@ -234,6 +237,14 @@ export async function processCheckout(formData: FormData, cartItems: any[], fina
       };
     }
 
+    // If free shipping is unlocked for this zone & subtotal, automatically upgrade standard paid shipping to free shipping
+    const eligibleMethods = getEligibleShippingMethods(validZone.methods, effectiveSubtotal);
+    const eligibleFreeMethod = eligibleMethods.find(m => isFreeShippingMethod(m));
+    if (eligibleFreeMethod && isStandardShippingMethod(selectedShippingMethod)) {
+      selectedShippingMethod = eligibleFreeMethod;
+    }
+
+    const shippingRate = selectedShippingMethod.rate;
     const serverTotal = effectiveSubtotal + shippingRate;
     // Round to 2 decimal places to avoid floating point issues
     const verifiedTotal = Math.round(serverTotal * 100) / 100;
@@ -293,7 +304,7 @@ export async function processCheckout(formData: FormData, cartItems: any[], fina
         country: shippingCountry
       } : null,
       shippingCost: shippingRate,
-      shippingMethodName: validZone.methods[0].type,
+      shippingMethodName: selectedShippingMethod.type,
       subTotal: serverCartTotal,
       discount: discountAmount,
       couponCode: couponCode || null,
