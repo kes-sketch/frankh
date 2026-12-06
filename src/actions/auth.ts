@@ -69,16 +69,16 @@ export async function registerUser(formData: FormData): Promise<{ success?: bool
   const passwordHash = hashPassword(password);
   const dbUser = existingUser
     ? await prisma.user.update({
-        where: { id: existingUser.id },
-        data: { passwordHash },
-      })
+      where: { id: existingUser.id },
+      data: { passwordHash },
+    })
     : await prisma.user.create({
-        data: {
-          email,
-          passwordHash,
-          role: 'CUSTOMER',
-        },
-      });
+      data: {
+        email,
+        passwordHash,
+        role: 'CUSTOMER',
+      },
+    });
 
   await setSessionCookie({
     id: dbUser.id,
