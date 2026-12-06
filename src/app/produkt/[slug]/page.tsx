@@ -10,7 +10,13 @@ import { safeJsonLd } from '@/lib/security';
 
 import { Metadata } from 'next';
 
-import { getCachedProductBySlug, getCachedSettings, getCachedRelatedProducts } from '@/lib/cache';
+import {
+  getCachedProductBySlug,
+  getCachedSettings,
+  getCachedRelatedProducts,
+  getCachedServiceProducts,
+} from '@/lib/cache';
+import { isProductEligibleForServices } from '@/lib/services';
 import { getCategoryCanonicalPath } from '@/lib/categories';
 import { SITE_URL } from '@/lib/site';
 import Image from "next/image";
@@ -66,7 +72,11 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
 
   const t = await getTranslations('Product');
 
-  const settingsMap = await getCachedSettings();
+  const [settingsMap, allServiceAddons] = await Promise.all([
+    getCachedSettings(),
+    getCachedServiceProducts(),
+  ]);
+  const serviceAddons = isProductEligibleForServices(product as any) ? allServiceAddons : [];
   const enableBuyNow = settingsMap.ENABLE_BUY_NOW_BUTTON === 'true';
   const shippingInfo = [
     settingsMap.SHIPPING_INFO_1 || 'Lieferzeit 2-4 Werktage deutschlandweit',
@@ -257,6 +267,7 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
               storeName={storeName}
               shippingInfo={shippingInfo}
               contactSlug={settingsMap.CONTACT_SLUG || 'kontakt'}
+              serviceAddons={serviceAddons}
               translations={{
                 sku: t('sku'),
                 categories: t('categories'),

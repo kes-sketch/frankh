@@ -7,13 +7,16 @@ import Price from '@/components/Price';
 import { useTranslations } from 'next-intl';
 import { validateCoupon } from '@/actions/checkout';
 import Image from "next/image";
+import CartServiceUpsell from '@/components/cart/CartServiceUpsell';
+import type { ServiceAddonProduct } from '@/lib/services';
 
 type CartDrawerProps = {
   isOpen: boolean;
   onClose: () => void;
+  serviceAddons?: ServiceAddonProduct[];
 };
 
-export default function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
+export default function CartDrawer({ isOpen, onClose, serviceAddons = [] }: CartDrawerProps) {
   const [mounted, setMounted] = useState(false);
   const { items, removeItem, updateQuantity, clearCart, getTotalPrice, getTotalItems, coupon, setCoupon } = useCartStore();
   const [showCoupon, setShowCoupon] = useState(false);
@@ -182,6 +185,11 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
                   </div>
                 </div>
               ))}
+              <CartServiceUpsell
+                serviceAddons={serviceAddons}
+                compact={true}
+                onNavigate={onClose}
+              />
             </div>
           )}
         </div>

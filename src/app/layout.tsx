@@ -13,7 +13,7 @@ import { NextIntlClientProvider } from 'next-intl';
 import { getMessages, getLocale } from 'next-intl/server';
 import { PostHogProvider } from '@/components/providers/PostHogProvider';
 import { Toaster } from 'react-hot-toast';
-import { getCachedSettings, getCachedCategoriesTree, getCachedProductCounts } from '@/lib/cache';
+import { getCachedSettings, getCachedCategoriesTree, getCachedProductCounts, getCachedServiceProducts } from '@/lib/cache';
 import { safeJsonLd } from '@/lib/security';
 import { SITE_URL } from '@/lib/site';
 const inter = Inter({
@@ -191,6 +191,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     footerPaymentVisa: settingsMap.FOOTER_PAYMENT_VISA !== 'false',
     footerPaymentOpay: settingsMap.FOOTER_PAYMENT_OPAY !== 'false',
     categories: await getCachedCategoriesTree(),
+    serviceAddons: await getCachedServiceProducts(),
     maintenanceMode: settingsMap.MAINTENANCE_MODE === 'true',
     maintenanceTitle: settingsMap.MAINTENANCE_TITLE || 'Shop im Wartungsmodus',
     maintenanceMessage: settingsMap.MAINTENANCE_MESSAGE || 'Wir aktualisieren derzeit unseren Katalog. Wir sind in Kürze wieder für Sie da!',

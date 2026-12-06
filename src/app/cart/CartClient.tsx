@@ -12,6 +12,8 @@ import {
   getEligibleShippingMethods,
   isFreeShippingMethod,
 } from '@/lib/shipping';
+import CartServiceUpsell from '@/components/cart/CartServiceUpsell';
+import type { ServiceAddonProduct } from '@/lib/services';
 
 interface ShippingZoneProp {
   id: string;
@@ -24,7 +26,13 @@ interface ShippingZoneProp {
   }>;
 }
 
-export default function CartClient({ zones }: { zones: ShippingZoneProp[] }) {
+export default function CartClient({
+  zones,
+  serviceAddons = [],
+}: {
+  zones: ShippingZoneProp[];
+  serviceAddons?: ServiceAddonProduct[];
+}) {
   const router = useRouter();
   const { items, removeItem, updateQuantity, getTotalPrice, coupon } = useCartStore();
   const [mounted, setMounted] = useState(false);
@@ -195,6 +203,9 @@ export default function CartClient({ zones }: { zones: ShippingZoneProp[] }) {
                     </div>
                   ))}
                 </div>
+
+                {/* Smart suggestion for Installation & Old Appliance Pickup */}
+                <CartServiceUpsell serviceAddons={serviceAddons} compact={false} />
               </div>
             )}
           </div>

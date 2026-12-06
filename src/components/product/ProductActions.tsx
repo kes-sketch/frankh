@@ -9,6 +9,7 @@ import { useWishlistStore } from '@/store/wishlistStore';
 import { useCurrency } from '@/components/CurrencyProvider';
 import { useTranslations } from 'next-intl';
 import Image from "next/image";
+import { INSTALL_SERVICE_SLUG, type ServiceAddonProduct } from '@/lib/services';
 
 interface ProductActionsProps {
   product: {
@@ -28,9 +29,10 @@ interface ProductActionsProps {
   onVariationChange?: (image: string | null) => void;
   shippingInfo?: string[];
   contactSlug?: string;
+  serviceAddons?: ServiceAddonProduct[];
 }
 
-export default function ProductActions({ product, enableBuyNow = false, onVariationChange, shippingInfo, contactSlug = 'contact' }: ProductActionsProps) {
+export default function ProductActions({ product, enableBuyNow = false, onVariationChange, shippingInfo, contactSlug = 'contact', serviceAddons = [] }: ProductActionsProps) {
   const [quantity, setQuantity] = useState(1);
   const router = useRouter();
   const [selectedAttributes, setSelectedAttributes] = useState<Record<string, string>>({});
@@ -39,6 +41,7 @@ export default function ProductActions({ product, enableBuyNow = false, onVariat
   const [wishlistedItemName, setWishlistedItemName] = useState<string | null>(null);
   const [isClient, setIsClient] = useState(false);
   const [selectedSaleTogether, setSelectedSaleTogether] = useState<string[]>([]);
+  const [selectedServices, setSelectedServices] = useState<string[]>([]);
   const actionButtonsRef = useRef<HTMLDivElement>(null);
   const [showStickyBar, setShowStickyBar] = useState(false);
   const t = useTranslations('Product');
@@ -113,17 +116,36 @@ export default function ProductActions({ product, enableBuyNow = false, onVariat
     return [...fsItems, ...stItems];
   };
 
+  const getSelectedServiceItemsForCart = () => {
+    return serviceAddons
+      .filter(s => selectedServices.includes(s.id))
+      .map(s => ({
+        id: s.id,
+        productId: s.id,
+        title: s.title,
+        price: s.price,
+        image: s.image || '',
+        quantity: 1,
+        isServiceEligible: false,
+      }));
+  };
+
   const handleAddToCart = () => {
     if (isVariable && !currentVariation) {
       alert(t('select_options_cart'));
       return;
     }
 
-    const mainItem = getCartItemBase(product, currentPrice, quantity, currentVariation, currentVariation ? selectedAttributes : undefined);
+    const mainItem = {
+      ...getCartItemBase(product, currentPrice, quantity, currentVariation, currentVariation ? selectedAttributes : undefined),
+      isServiceEligible: serviceAddons.length > 0,
+    };
     const linkedItems = getLinkedItemsForCart(quantity);
+    const serviceItems = getSelectedServiceItemsForCart();
     
-    cartStore.addItem(mainItem, linkedItems);
+    cartStore.addItem(mainItem, linkedItems, serviceItems);
     cartStore.setIsOpen(true);
+    setSelectedServices([]);
     
     setAddedItemName(product.title);
     setTimeout(() => {
@@ -137,10 +159,15 @@ export default function ProductActions({ product, enableBuyNow = false, onVariat
       return;
     }
 
-    const mainItem = getCartItemBase(product, currentPrice, quantity, currentVariation, currentVariation ? selectedAttributes : undefined);
+    const mainItem = {
+      ...getCartItemBase(product, currentPrice, quantity, currentVariation, currentVariation ? selectedAttributes : undefined),
+      isServiceEligible: serviceAddons.length > 0,
+    };
     const linkedItems = getLinkedItemsForCart(quantity);
+    const serviceItems = getSelectedServiceItemsForCart();
     
-    cartStore.addItem(mainItem, linkedItems);
+    cartStore.addItem(mainItem, linkedItems, serviceItems);
+    setSelectedServices([]);
     
     router.push('/checkout');
   };
@@ -198,13 +225,17 @@ export default function ProductActions({ product, enableBuyNow = false, onVariat
           <span className="text-3xl font-bold text-red-600">{formatPrice(currentPrice)}</span>
         </div>
         
-        {/* Total dynamique si des produits saleTogether sont cochés */}
-        {selectedSaleTogether.length > 0 && (
-          <div className="text-sm font-semibold text-gray-600 mt-2 bg-gray-50 p-2 rounded-md inline-block">
-            {t('total_with_options')} <span className="text-red-600 ml-1">{formatPrice(
-              (currentPrice * quantity) + 
-              (product.saleTogether || []).filter(st => selectedSaleTogether.includes(st.id)).reduce((acc, curr) => acc + curr.price, 0)
-            )}</span>
+        {/* Total dynamique si des produits saleTogether ou services sont cochés */}
+        {(selectedSaleTogether.length > 0 || selectedServices.length > 0) && (
+          <div className="text-sm font-semibold text-gray-700 mt-2 bg-gray-50 border border-gray-200 px-3 py-1.5 rounded-md inline-block w-fit">
+            {t('total_with_options')}{' '}
+            <span className="text-red-600 font-bold ml-1">
+              {formatPrice(
+                (currentPrice * quantity) +
+                (product.saleTogether || []).filter(st => selectedSaleTogether.includes(st.id)).reduce((acc, curr) => acc + curr.price, 0) +
+                serviceAddons.filter(s => selectedServices.includes(s.id)).reduce((acc, curr) => acc + curr.price, 0)
+              )}
+            </span>
           </div>
         )}
       </div>
@@ -300,6 +331,123 @@ export default function ProductActions({ product, enableBuyNow = false, onVariat
           </div>
         )}
       </div>
+
+      {/* Optional Appliance Services (Installation & Old Appliance Pickup) */}
+      {serviceAddons.length > 0 && (
+        <div className="mb-6 rounded-xl border border-stone-200 bg-stone-50/70 p-4">
+          <div className="flex items-center justify-between mb-3">
+            <h4 className="text-xs font-extrabold uppercase tracking-wider text-stone-800 flex items-center gap-2">
+              <svg className="w-4 h-4 text-red-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+              </svg>
+              Optionale Services hinzubuchen
+            </h4>
+          </div>
+
+          <div className="space-y-2.5">
+            {serviceAddons.map((service) => {
+              const isChecked = selectedServices.includes(service.id);
+              const alreadyInCart = isClient && cartStore.items.some((i) => i.productId === service.id);
+              const isInstall = service.slug === INSTALL_SERVICE_SLUG;
+
+              return (
+                <div
+                  key={service.id}
+                  onClick={() => {
+                    setSelectedServices((prev) =>
+                      prev.includes(service.id)
+                        ? prev.filter((id) => id !== service.id)
+                        : [...prev, service.id]
+                    );
+                  }}
+                  role="checkbox"
+                  aria-checked={isChecked}
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === ' ' || e.key === 'Enter') {
+                      e.preventDefault();
+                      setSelectedServices((prev) =>
+                        prev.includes(service.id)
+                          ? prev.filter((id) => id !== service.id)
+                          : [...prev, service.id]
+                      );
+                    }
+                  }}
+                  className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-all select-none ${
+                    isChecked
+                      ? 'bg-white border-red-500 ring-1 ring-red-500/40 shadow-xs'
+                      : 'bg-white border-stone-200 hover:border-stone-400'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={isChecked}
+                    onChange={() => {}}
+                    tabIndex={-1}
+                    aria-label={service.title}
+                    className="mt-1 w-4 h-4 rounded border-stone-300 text-red-600 focus:ring-red-500 pointer-events-none shrink-0"
+                  />
+
+                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                    isInstall ? 'bg-orange-50 text-orange-600 border border-orange-100' : 'bg-emerald-50 text-emerald-600 border border-emerald-100'
+                  }`}>
+                    {isInstall ? (
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z" />
+                      </svg>
+                    ) : (
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                      </svg>
+                    )}
+                  </div>
+
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-sm font-bold text-stone-900 leading-snug">
+                        {service.title}
+                      </span>
+                      {service.price === 0 ? (
+                        <span className="px-2 py-0.5 text-[11px] font-extrabold uppercase tracking-wide rounded-full bg-emerald-100 text-emerald-800 shrink-0">
+                          {service.badge || 'KOSTENLOS'}
+                        </span>
+                      ) : (
+                        <span className="text-sm font-extrabold text-stone-900 whitespace-nowrap shrink-0">
+                          + {formatPrice(service.price)}
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="text-xs text-stone-500 mt-0.5 leading-relaxed">
+                      {service.subtitle}
+                    </p>
+
+                    <div className="flex items-center gap-3 mt-1.5">
+                      <Link
+                        href={`/produkt/${service.slug}`}
+                        target="_blank"
+                        onClick={(e) => e.stopPropagation()}
+                        className="text-[11px] font-semibold text-red-600 hover:underline inline-flex items-center gap-0.5"
+                      >
+                        Details ansehen
+                        <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                        </svg>
+                      </Link>
+                      {alreadyInCart && (
+                        <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                          ✓ Bereits im Warenkorb
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Actions (Quantity + Cart + Buy) */}
       <div ref={actionButtonsRef} className="flex flex-col gap-4 mb-6">

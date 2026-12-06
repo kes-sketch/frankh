@@ -11,6 +11,7 @@ export interface CartItem {
   quantity: number;
   attributes?: Record<string, string>; // e.g. { Couleur: "Rouge", Taille: "M" }
   forcedByItemId?: string; // id of the item that forces this product
+  isServiceEligible?: boolean; // true for large appliances eligible for installation / pickup
 }
 
 export interface CustomShippingInfo {
@@ -24,7 +25,7 @@ export interface CustomShippingInfo {
 
 interface CartStore {
   items: CartItem[];
-  addItem: (item: CartItem, forceSalesItems?: CartItem[]) => void;
+  addItem: (item: CartItem, forceSalesItems?: CartItem[], optionalAddonItems?: CartItem[]) => void;
   removeItem: (id: string) => void;
   updateQuantity: (id: string, quantity: number) => void;
   clearCart: () => void;
@@ -48,7 +49,7 @@ export const useCartStore = create<CartStore>()(
       customShipping: null,
       setCustomShipping: (customShipping) => set({ customShipping }),
       items: [],
-      addItem: (item, forceSalesItems = []) => {
+      addItem: (item, forceSalesItems = [], optionalAddonItems = []) => {
         const currentItems = get().items;
         const newItems = [...currentItems];
 
@@ -68,6 +69,10 @@ export const useCartStore = create<CartStore>()(
         forceSalesItems.forEach(fsItem => {
           // ensure forcedByItemId is set to main item id
           addItemLogic({ ...fsItem, forcedByItemId: item.id });
+        });
+        optionalAddonItems.forEach(addonItem => {
+          // Optional services (e.g. installation / disposal) are independent & removable
+          addItemLogic(addonItem);
         });
 
         set({ items: newItems, isOpen: true });

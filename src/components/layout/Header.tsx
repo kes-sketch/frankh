@@ -18,6 +18,7 @@ const NotificationBell = dynamic(() => import('@/components/layout/NotificationB
 import { useTranslations } from 'next-intl';
 import Price from '@/components/Price';
 import { getUserRole } from '@/actions/auth';
+import type { ServiceAddonProduct } from '@/lib/services';
 
 type HeaderProps = {
   announcement?: string;
@@ -51,6 +52,7 @@ type HeaderProps = {
   allCategoriesBgColor?: string;
   allCategoriesTextColor?: string;
   userRole?: 'ADMIN' | 'CUSTOMER' | null;
+  serviceAddons?: ServiceAddonProduct[];
 };
 
 export default function Header({
@@ -88,6 +90,7 @@ export default function Header({
   allCategoriesBgColor = '#111827',
   allCategoriesTextColor = '#ffffff',
   userRole = null,
+  serviceAddons = [],
 }: HeaderProps) {
   const router = useRouter();
   const [mounted, setMounted] = useState(false);
@@ -589,6 +592,7 @@ export default function Header({
         <CartDrawer
           isOpen={cartStore.isOpen}
           onClose={() => cartStore.setIsOpen(false)}
+          serviceAddons={serviceAddons}
         />
 
         <WishlistDrawer

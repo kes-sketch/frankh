@@ -5,6 +5,7 @@ import ProductGallery from './ProductGallery';
 import ProductActions from './ProductActions';
 import Link from 'next/link';
 import Image from "next/image";
+import type { ServiceAddonProduct } from '@/lib/services';
 
 const Star = ({ filled = true }: { filled?: boolean }) => (
   <svg
@@ -47,9 +48,10 @@ interface ProductPageClientProps {
   };
   shippingInfo?: string[];
   contactSlug?: string;
+  serviceAddons?: ServiceAddonProduct[];
 }
 
-export default function ProductPageClient({ product, enableBuyNow = false, storeName = 'My Store', translations, shippingInfo, contactSlug = 'contact' }: ProductPageClientProps) {
+export default function ProductPageClient({ product, enableBuyNow = false, storeName = 'My Store', translations, shippingInfo, contactSlug = 'contact', serviceAddons = [] }: ProductPageClientProps) {
   // L'image active de la galerie, pilotée par la variation sélectionnée
   const [variationImage, setVariationImage] = useState<string | null>(null);
 
@@ -114,6 +116,7 @@ export default function ProductPageClient({ product, enableBuyNow = false, store
           onVariationChange={(image: string | null) => setVariationImage(image)}
           shippingInfo={shippingInfo}
           contactSlug={contactSlug}
+          serviceAddons={serviceAddons}
         />
 
         {/* Méta */}

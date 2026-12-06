@@ -1,5 +1,12 @@
 import { unstable_cache } from 'next/cache';
 import prisma from '@/lib/prisma';
+import {
+  INSTALL_SERVICE_SLUG,
+  DISPOSAL_SERVICE_SLUG,
+  SERVICE_PRODUCT_SLUGS,
+  getServiceDisplayMeta,
+  type ServiceAddonProduct,
+} from '@/lib/services';
 
 // Sensitive secret keys that must NEVER be leaked to public cache or RSC props
 const HIDDEN_SETTING_KEYS = new Set([
@@ -581,4 +588,46 @@ export const getCachedShippingZones = unstable_cache(
   },
   ['active-shipping-zones'],
   { tags: ['shipping'], revalidate: 3600 }
+);
+
+// Caching for optional appliance service products (installation + old appliance pickup)
+export const getCachedServiceProducts = unstable_cache(
+  async (): Promise<ServiceAddonProduct[]> => {
+    const dbServices = await prisma.product.findMany({
+      where: {
+        slug: { in: [...SERVICE_PRODUCT_SLUGS] },
+        isDeleted: false,
+      },
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        price: true,
+        images: true,
+      },
+    });
+
+    // Always order Installation first, then Old-Appliance Pickup
+    const orderMap: Record<string, number> = {
+      [INSTALL_SERVICE_SLUG]: 0,
+      [DISPOSAL_SERVICE_SLUG]: 1,
+    };
+
+    return dbServices
+      .sort((a, b) => (orderMap[a.slug] ?? 99) - (orderMap[b.slug] ?? 99))
+      .map((s) => {
+        const meta = getServiceDisplayMeta(s.slug);
+        return {
+          id: s.id,
+          title: s.title,
+          slug: s.slug,
+          price: s.price,
+          image: s.images?.[0] || '',
+          subtitle: meta.subtitle,
+          badge: s.price === 0 ? (meta.badge || 'KOSTENLOS') : undefined,
+        };
+      });
+  },
+  ['appliance-service-addons'],
+  { tags: ['products'], revalidate: 3600 }
 );

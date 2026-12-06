@@ -5,6 +5,7 @@ import Header from './Header';
 import Footer from './Footer';
 import CookieConsent from './CookieConsent';
 import MaintenanceView from '@/components/maintenance/MaintenanceView';
+import type { ServiceAddonProduct } from '@/lib/services';
 
 type StoreLayoutProps = {
   children: React.ReactNode;
@@ -73,6 +74,7 @@ type StoreLayoutProps = {
     allCategoriesBgColor?: string;
     allCategoriesTextColor?: string;
     contactSlug?: string;
+    serviceAddons?: ServiceAddonProduct[];
   };
   userRole?: 'ADMIN' | 'CUSTOMER' | null;
 };
@@ -132,6 +134,7 @@ export default function StoreLayout({ children, settings, userRole }: StoreLayou
         mobileHeaderBorderColor={settings.mobileHeaderBorderColor}
         allCategoriesBgColor={settings.allCategoriesBgColor}
         allCategoriesTextColor={settings.allCategoriesTextColor}
+        serviceAddons={settings.serviceAddons}
       />
       <main className="flex-grow">
         {children}
