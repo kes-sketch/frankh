@@ -56,6 +56,24 @@ function formatDatePreview(dateStr: string, lang: DocumentLang): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(d);
 }
 
+const SHIPPING_METHOD_OPTIONS = [
+  'Standardversand (Paketdienst)',
+  'Speditionslieferung (Frei Bordsteinkante)',
+  'Speditionslieferung (2-Mann-Handling bis Aufstellort)',
+  'Expressversand',
+  'Kostenloser Versand',
+  'Selbstabholung im Geschäft',
+];
+
+const DELIVERY_TIME_PRESETS = [
+  '1–3 Werktage',
+  '2–4 Werktage',
+  '3–5 Werktage',
+  '5–7 Werktage',
+  '1–2 Wochen',
+  'Sofort abholbereit',
+];
+
 const DEFAULT_NOTES: Record<DocumentType, Record<DocumentLang, string>> = {
   INVOICE: {
     de: 'Bitte überweisen Sie den Rechnungsbetrag innerhalb von 14 Tagen unter Angabe der Rechnungsnummer auf das angegebene Konto.',
@@ -115,8 +133,16 @@ export default function DocumentBuilderClient({ defaults }: { defaults: Document
   const [taxMode, setTaxMode] = useState<TaxMode>('INCLUSIVE');
   const [taxRate, setTaxRate] = useState<number>(defaults.defaultTaxRate || 19);
   const [shippingCost, setShippingCost] = useState<number>(0);
+  const [shippingMethodPreset, setShippingMethodPreset] = useState<string>('Standardversand (Paketdienst)');
+  const [customShippingMethod, setCustomShippingMethod] = useState<string>('');
+  const [deliveryTime, setDeliveryTime] = useState<string>('');
   const [discountValue, setDiscountValue] = useState<number>(0);
   const [discountType, setDiscountType] = useState<DiscountType>('AMOUNT');
+
+  const effectiveShippingMethod =
+    shippingMethodPreset === '__CUSTOM__'
+      ? customShippingMethod.trim()
+      : shippingMethodPreset;
 
   // Texts
   const [introText, setIntroText] = useState('');
@@ -252,6 +278,9 @@ export default function DocumentBuilderClient({ defaults }: { defaults: Document
     setCustomerReference('');
     setItems([{ id: 'row-1', description: '', details: '', quantity: 1, unit: 'Stk.', unitPrice: 0 }]);
     setShippingCost(0);
+    setShippingMethodPreset('Standardversand (Paketdienst)');
+    setCustomShippingMethod('');
+    setDeliveryTime('');
     setDiscountValue(0);
     setIntroText('');
     setNotes(DEFAULT_NOTES[docType][language]);
@@ -315,6 +344,8 @@ export default function DocumentBuilderClient({ defaults }: { defaults: Document
         taxMode,
         taxRate: Number(taxRate) || 0,
         shippingCost: Number(shippingCost) || 0,
+        shippingMethod: effectiveShippingMethod || undefined,
+        deliveryTime: deliveryTime.trim() || undefined,
         discountValue: Number(discountValue) || 0,
         discountType,
         introText,
@@ -845,6 +876,66 @@ export default function DocumentBuilderClient({ defaults }: { defaults: Document
                 </div>
               </div>
             </div>
+
+            {/* Delivery Method & Delivery Time (stacked) */}
+            <div className="pt-4 border-t border-gray-100 space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 mb-1">
+                  Lieferart / Versandart
+                </label>
+                <select
+                  value={shippingMethodPreset}
+                  onChange={(e) => setShippingMethodPreset(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-orange-500"
+                >
+                  <option value="">— Keine Angabe (nicht auf dem PDF anzeigen) —</option>
+                  {SHIPPING_METHOD_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                  <option value="__CUSTOM__">Benutzerdefiniert (frei eingeben)...</option>
+                </select>
+                {shippingMethodPreset === '__CUSTOM__' && (
+                  <input
+                    type="text"
+                    value={customShippingMethod}
+                    onChange={(e) => setCustomShippingMethod(e.target.value)}
+                    placeholder="Eigene Lieferart eingeben, z. B. Lieferung inkl. Montage"
+                    className="mt-2 w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500"
+                  />
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 mb-1">
+                  Lieferzeit / Lieferfrist (optional)
+                </label>
+                <input
+                  type="text"
+                  value={deliveryTime}
+                  onChange={(e) => setDeliveryTime(e.target.value)}
+                  placeholder="z. B. 2–4 Werktage / ca. 5–7 Werktage nach Zahlungseingang"
+                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500"
+                />
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {DELIVERY_TIME_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setDeliveryTime(preset)}
+                      className={`px-2 py-0.5 text-[11px] rounded-md border transition cursor-pointer ${
+                        deliveryTime === preset
+                          ? 'bg-orange-50 border-orange-300 text-orange-700 font-semibold'
+                          : 'bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100'
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* 5. Custom Texts, Bank Details & Issuer */}
@@ -1101,9 +1192,47 @@ export default function DocumentBuilderClient({ defaults }: { defaults: Document
                 </div>
               </div>
 
-              {/* Totals Preview */}
-              <div className="flex justify-end">
-                <div className="w-64 space-y-1.5 text-[11px]">
+              {/* Delivery Info (left) + Totals Preview (right) */}
+              <div className="flex flex-col sm:flex-row items-start justify-between gap-4">
+                {(effectiveShippingMethod || deliveryTime.trim()) ? (
+                  <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-[10px] space-y-1.5 w-full sm:w-48 shrink-0">
+                    <div className="font-bold text-gray-800">
+                      {language === 'fr'
+                        ? 'Informations de livraison'
+                        : language === 'en'
+                          ? 'Delivery Information'
+                          : 'Lieferinformationen'}
+                    </div>
+                    {effectiveShippingMethod && (
+                      <div>
+                        <div className="text-gray-500">
+                          {language === 'fr'
+                            ? 'Type de livraison :'
+                            : language === 'en'
+                              ? 'Delivery Method:'
+                              : 'Lieferart:'}
+                        </div>
+                        <div className="font-semibold text-gray-900">{effectiveShippingMethod}</div>
+                      </div>
+                    )}
+                    {deliveryTime.trim() && (
+                      <div>
+                        <div className="text-gray-500">
+                          {language === 'fr'
+                            ? 'Délai de livraison :'
+                            : language === 'en'
+                              ? 'Delivery Time:'
+                              : 'Lieferzeit:'}
+                        </div>
+                        <div className="font-semibold text-gray-900">{deliveryTime.trim()}</div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div />
+                )}
+
+                <div className="w-full sm:w-64 space-y-1.5 text-[11px] ml-auto">
                   <div className="flex justify-between text-gray-600">
                     <span>Zwischensumme:</span>
                     <span>{formatMoney(totals.itemsSubtotal, language)}</span>
@@ -1132,9 +1261,27 @@ export default function DocumentBuilderClient({ defaults }: { defaults: Document
                       </div>
                     </>
                   )}
-                  <div className={`flex justify-between items-center pt-2 mt-1 border-t border-gray-200 text-sm font-black ${accentText}`}>
-                    <span className="text-gray-900">{isQuote ? 'Angebotssumme:' : 'Gesamtbetrag:'}</span>
-                    <span>{formatMoney(totals.grandTotal, language)}</span>
+                  <div
+                    className={`flex justify-between items-center gap-2 px-2.5 py-1.5 mt-1.5 rounded-md border text-xs font-black ${
+                      isQuote
+                        ? 'bg-blue-50/70 border-blue-500 text-blue-600'
+                        : 'bg-orange-50/80 border-orange-500 text-orange-600'
+                    }`}
+                  >
+                    <span className="text-gray-900 whitespace-nowrap">
+                      {isQuote
+                        ? language === 'fr'
+                          ? 'Total TTC du devis :'
+                          : language === 'en'
+                            ? 'Quote Total:'
+                            : 'Gesamtbetrag (Angebot):'
+                        : language === 'fr'
+                          ? 'Total TTC à payer :'
+                          : language === 'en'
+                            ? 'Total Due:'
+                            : 'Rechnungsbetrag:'}
+                    </span>
+                    <span className="whitespace-nowrap">{formatMoney(totals.grandTotal, language)}</span>
                   </div>
                 </div>
               </div>

@@ -53,6 +53,8 @@ export interface ManualDocumentPayload {
   taxMode: TaxMode; // INCLUSIVE (Brutto inkl. MwSt.) or EXCLUSIVE (Netto zzgl. MwSt.)
   taxRate: number; // e.g. 19
   shippingCost: number;
+  shippingMethod?: string; // Lieferart / Versandart
+  deliveryTime?: string; // Lieferzeit / Délai de livraison
   discountValue: number;
   discountType: DiscountType;
 

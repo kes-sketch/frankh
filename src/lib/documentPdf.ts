@@ -42,6 +42,9 @@ const LABELS: Record<
     vatAdded: string;
     grandTotalInvoice: string;
     grandTotalQuote: string;
+    deliverySectionTitle: string;
+    shippingMethodLabel: string;
+    deliveryTimeLabel: string;
     bankTitle: string;
     accountHolder: string;
     bank: string;
@@ -83,6 +86,9 @@ const LABELS: Record<
     vatAdded: 'Zzgl. MwSt.',
     grandTotalInvoice: 'Rechnungsbetrag:',
     grandTotalQuote: 'Gesamtbetrag (Angebot):',
+    deliverySectionTitle: 'Lieferinformationen',
+    shippingMethodLabel: 'Lieferart:',
+    deliveryTimeLabel: 'Lieferzeit:',
     bankTitle: 'Bankverbindung',
     accountHolder: 'Kontoinhaber:',
     bank: 'Bank:',
@@ -123,6 +129,9 @@ const LABELS: Record<
     vatAdded: 'TVA',
     grandTotalInvoice: 'Total TTC à payer :',
     grandTotalQuote: 'Total TTC du devis :',
+    deliverySectionTitle: 'Informations de livraison',
+    shippingMethodLabel: 'Type de livraison :',
+    deliveryTimeLabel: 'Délai de livraison :',
     bankTitle: 'Coordonnées bancaires',
     accountHolder: 'Titulaire :',
     bank: 'Banque :',
@@ -163,6 +172,9 @@ const LABELS: Record<
     vatAdded: 'Plus VAT',
     grandTotalInvoice: 'Total Due:',
     grandTotalQuote: 'Quote Total:',
+    deliverySectionTitle: 'Delivery Information',
+    shippingMethodLabel: 'Delivery Method:',
+    deliveryTimeLabel: 'Delivery Time:',
     bankTitle: 'Bank Details',
     accountHolder: 'Account Holder:',
     bank: 'Bank:',
@@ -458,23 +470,84 @@ export async function generateManualDocumentPDF(payload: ManualDocumentPayload):
         drawHr(cursorY - 4, '#f1f5f9', 0.7);
       }
 
-      // --- 6. TOTALS BLOCK ---
-      if (cursorY + 130 > 750) {
+      // --- 6. DELIVERY INFO (LEFT) & TOTALS BLOCK (RIGHT) ---
+      const shippingMethodText = (payload.shippingMethod || '').trim();
+      const deliveryTimeText = (payload.deliveryTime || '').trim();
+      const hasDeliveryInfo = Boolean(shippingMethodText || deliveryTimeText);
+
+      // Measure delivery card height in advance for clean page-break calculation
+      let deliveryCardH = 0;
+      let shipMethodValH = 0;
+      let delivTimeValH = 0;
+      if (hasDeliveryInfo) {
+        doc.font('Helvetica-Bold').fontSize(8.5);
+        if (shippingMethodText) {
+          shipMethodValH = doc.heightOfString(shippingMethodText, { width: 184 });
+        }
+        if (deliveryTimeText) {
+          delivTimeValH = doc.heightOfString(deliveryTimeText, { width: 184 });
+        }
+        deliveryCardH =
+          28 +
+          (shippingMethodText ? 11 + shipMethodValH + (deliveryTimeText ? 8 : 0) : 0) +
+          (deliveryTimeText ? 11 + delivTimeValH : 0) +
+          8;
+      }
+
+      const estimatedTotalsH = Math.max(130, deliveryCardH + 20);
+      if (cursorY + estimatedTotalsH > 750) {
         doc.addPage();
         doc.rect(0, 0, 595.28, 6).fill(accentColor);
         cursorY = 45;
       }
 
       cursorY += 10;
-      const totLabelX = 315;
-      const totValX = 445;
+      const sectionStartY = cursorY;
+
+      // Left column: Delivery method & delivery time (stacked)
+      let leftEndY = sectionStartY;
+      if (hasDeliveryInfo) {
+        const cardX = 50;
+        const cardW = 208;
+        doc.roundedRect(cardX, sectionStartY - 2, cardW, deliveryCardH, 6).fill('#f8fafc');
+        doc.roundedRect(cardX, sectionStartY - 2, cardW, deliveryCardH, 6).strokeColor('#e2e8f0').lineWidth(0.8).stroke();
+
+        let dy = sectionStartY + 8;
+        doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#0f172a')
+          .text(L.deliverySectionTitle, cardX + 12, dy, { width: 184 });
+        dy += 16;
+
+        if (shippingMethodText) {
+          doc.font('Helvetica').fontSize(8).fillColor('#64748b')
+            .text(L.shippingMethodLabel, cardX + 12, dy, { width: 184 });
+          dy += 11;
+          doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#0f172a')
+            .text(shippingMethodText, cardX + 12, dy, { width: 184 });
+          dy += shipMethodValH + (deliveryTimeText ? 8 : 0);
+        }
+
+        if (deliveryTimeText) {
+          doc.font('Helvetica').fontSize(8).fillColor('#64748b')
+            .text(L.deliveryTimeLabel, cardX + 12, dy, { width: 184 });
+          dy += 11;
+          doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#0f172a')
+            .text(deliveryTimeText, cardX + 12, dy, { width: 184 });
+        }
+
+        leftEndY = sectionStartY - 2 + deliveryCardH;
+      }
+
+      // Right column: Totals
+      let rightCursorY = sectionStartY;
+      const totLabelX = 275;
+      const totValX = 440;
 
       const drawTotalRow = (label: string, val: string, bold = false, color = '#1e293b') => {
         doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(9).fillColor(bold ? color : '#64748b')
-          .text(label, totLabelX, cursorY, { width: 125, align: 'right' });
+          .text(label, totLabelX, rightCursorY, { width: 160, align: 'right' });
         doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(9).fillColor(color)
-          .text(val, totValX, cursorY, { width: 100, align: 'right' });
-        cursorY += 16;
+          .text(val, totValX, rightCursorY, { width: 98, align: 'right' });
+        rightCursorY += 16;
       };
 
       drawTotalRow(L.subtotal, formatMoney(totals.itemsSubtotal, lang));
@@ -501,16 +574,25 @@ export async function generateManualDocumentPDF(payload: ManualDocumentPayload):
         }
       }
 
-      cursorY += 4;
-      doc.roundedRect(310, cursorY - 4, 235, 28, 5).fill('#fff7ed');
-      doc.roundedRect(310, cursorY - 4, 235, 28, 5).strokeColor(accentColor).lineWidth(1).stroke();
+      rightCursorY += 4;
+      doc.roundedRect(270, rightCursorY - 4, 275, 28, 5).fill(isQuote ? '#eff6ff' : '#fff7ed');
+      doc.roundedRect(270, rightCursorY - 4, 275, 28, 5).strokeColor(accentColor).lineWidth(1).stroke();
 
-      doc.font('Helvetica-Bold').fontSize(10.5).fillColor('#0f172a')
-        .text(isQuote ? L.grandTotalQuote : L.grandTotalInvoice, 318, cursorY + 4, { width: 122, align: 'right' });
-      doc.font('Helvetica-Bold').fontSize(11.5).fillColor(accentColor)
-        .text(formatMoney(totals.grandTotal, lang), 442, cursorY + 3, { width: 96, align: 'right' });
+      doc.font('Helvetica-Bold').fontSize(10).fillColor('#0f172a')
+        .text(isQuote ? L.grandTotalQuote : L.grandTotalInvoice, 276, rightCursorY + 5, {
+          width: 160,
+          align: 'right',
+          lineBreak: false,
+        });
+      doc.font('Helvetica-Bold').fontSize(11).fillColor(accentColor)
+        .text(formatMoney(totals.grandTotal, lang), 440, rightCursorY + 4, {
+          width: 98,
+          align: 'right',
+          lineBreak: false,
+        });
 
-      cursorY += 38;
+      const rightEndY = rightCursorY + 24;
+      cursorY = Math.max(leftEndY, rightEndY) + 16;
 
       // --- 7. BANK DETAILS & NOTES ---
       const hasBank = Boolean(
