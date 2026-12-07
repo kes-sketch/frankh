@@ -10,7 +10,7 @@ import {
   type DiscountType,
   type ManualDocumentPayload,
   type TaxMode,
-} from '@/lib/documentPdf';
+} from '@/lib/documentTypes';
 
 interface DocumentDefaults {
   companyName: string;
