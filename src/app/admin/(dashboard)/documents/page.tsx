@@ -1,12 +1,16 @@
 import { requireAdmin } from '@/lib/auth';
 import { getSettings } from '@/actions/settings';
+import { listManualDocuments } from '@/actions/documents';
 import DocumentBuilderClient from './DocumentBuilderClient';
 
 export const dynamic = 'force-dynamic';
 
 export default async function AdminDocumentsPage() {
   await requireAdmin();
-  const settings = await getSettings();
+  const [settings, initialDocuments] = await Promise.all([
+    getSettings(),
+    listManualDocuments().catch(() => []),
+  ]);
 
   const defaults = {
     companyName:
@@ -34,5 +38,5 @@ export default async function AdminDocumentsPage() {
     defaultTaxRate: Number(settings.DEFAULT_VAT_RATE) || 19,
   };
 
-  return <DocumentBuilderClient defaults={defaults} />;
+  return <DocumentBuilderClient defaults={defaults} initialDocuments={initialDocuments} />;
 }

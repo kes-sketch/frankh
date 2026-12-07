@@ -1,7 +1,12 @@
 'use client';
 
 import React, { useState, useMemo, useEffect } from 'react';
-import { searchCatalogForDocument } from '@/actions/documents';
+import {
+  deleteManualDocument,
+  getManualDocument,
+  saveManualDocument,
+  searchCatalogForDocument,
+} from '@/actions/documents';
 import {
   calculateDocumentTotals,
   type DocumentLang,
@@ -9,6 +14,7 @@ import {
   type DocumentType,
   type DiscountType,
   type ManualDocumentPayload,
+  type SavedDocumentSummary,
   type TaxMode,
 } from '@/lib/documentTypes';
 
@@ -87,7 +93,22 @@ const DEFAULT_NOTES: Record<DocumentType, Record<DocumentLang, string>> = {
   },
 };
 
-export default function DocumentBuilderClient({ defaults }: { defaults: DocumentDefaults }) {
+export default function DocumentBuilderClient({
+  defaults,
+  initialDocuments = [],
+}: {
+  defaults: DocumentDefaults;
+  initialDocuments?: SavedDocumentSummary[];
+}) {
+  const [activeTab, setActiveTab] = useState<'editor' | 'history'>('editor');
+  const [savedDocs, setSavedDocs] = useState<SavedDocumentSummary[]>(initialDocuments);
+  const [historyFilter, setHistoryFilter] = useState<'ALL' | 'INVOICE' | 'QUOTE'>('ALL');
+  const [historySearch, setHistorySearch] = useState<string>('');
+  const [editingDocId, setEditingDocId] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [loadingDocId, setLoadingDocId] = useState<string | null>(null);
+  const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
+
   const [docType, setDocType] = useState<DocumentType>('INVOICE');
   const [language, setLanguage] = useState<DocumentLang>('de');
   const [documentNumber, setDocumentNumber] = useState<string>(() => makeDocNumber('INVOICE'));
@@ -261,12 +282,19 @@ export default function DocumentBuilderClient({ defaults }: { defaults: Document
     [items, taxMode, taxRate, shippingCost, discountValue, discountType]
   );
 
-  const handleReset = () => {
-    if (!confirm('Formular zurücksetzen und neues Dokument starten?')) return;
-    setDocumentNumber(makeDocNumber(docType));
+  const upsertSavedDoc = (doc: SavedDocumentSummary) => {
+    setSavedDocs((prev) => [doc, ...prev.filter((d) => d.id !== doc.id)]);
+  };
+
+  const resetFormFields = (targetType: DocumentType = docType) => {
+    setEditingDocId(null);
+    setDocType(targetType);
+    setDocumentNumber(makeDocNumber(targetType));
     setIssueDate(todayISO());
     setDueOrValidDate(addDaysISO(14));
     setDeliveryDate(todayISO());
+    setPaymentMethod('Banküberweisung (Vorkasse)');
+    setPaymentStatus('Ausstehend');
     setCustomerCompany('');
     setCustomerName('');
     setCustomerAddress('');
@@ -277,38 +305,152 @@ export default function DocumentBuilderClient({ defaults }: { defaults: Document
     setCustomerTaxId('');
     setCustomerReference('');
     setItems([{ id: 'row-1', description: '', details: '', quantity: 1, unit: 'Stk.', unitPrice: 0 }]);
+    setTaxMode('INCLUSIVE');
+    setTaxRate(defaults.defaultTaxRate || 19);
     setShippingCost(0);
     setShippingMethodPreset('Standardversand (Paketdienst)');
     setCustomShippingMethod('');
     setDeliveryTime('');
     setDiscountValue(0);
+    setDiscountType('AMOUNT');
     setIntroText('');
-    setNotes(DEFAULT_NOTES[docType][language]);
+    setNotes(DEFAULT_NOTES[targetType][language]);
     setErrorMsg(null);
     setSuccessMsg(null);
   };
 
-  const handleExportPDF = async () => {
-    setErrorMsg(null);
-    setSuccessMsg(null);
+  const handleReset = () => {
+    if (!confirm('Formular zurücksetzen und ein neues Dokument starten?')) return;
+    resetFormFields(docType);
+    setActiveTab('editor');
+  };
 
+  const hydrateFromPayload = (
+    payload: ManualDocumentPayload,
+    opts?: { editId?: string | null; convertToInvoice?: boolean; duplicate?: boolean }
+  ) => {
+    const nextType: DocumentType = opts?.convertToInvoice
+      ? 'INVOICE'
+      : payload.type === 'QUOTE'
+        ? 'QUOTE'
+        : 'INVOICE';
+    const nextLang: DocumentLang =
+      payload.language === 'fr' || payload.language === 'en' ? payload.language : 'de';
+
+    setEditingDocId(opts?.editId ?? null);
+    setDocType(nextType);
+    setLanguage(nextLang);
+    setDocumentNumber(
+      opts?.convertToInvoice || opts?.duplicate
+        ? makeDocNumber(nextType)
+        : payload.documentNumber || makeDocNumber(nextType)
+    );
+    setIssueDate(
+      opts?.convertToInvoice || opts?.duplicate
+        ? todayISO()
+        : payload.issueDate || todayISO()
+    );
+    setDueOrValidDate(
+      opts?.convertToInvoice || opts?.duplicate
+        ? addDaysISO(14)
+        : payload.dueOrValidDate || addDaysISO(14)
+    );
+    setDeliveryDate(
+      opts?.convertToInvoice
+        ? todayISO()
+        : payload.deliveryDate || todayISO()
+    );
+    setPaymentMethod(payload.paymentMethod || 'Banküberweisung (Vorkasse)');
+    setPaymentStatus(payload.paymentStatus || 'Ausstehend');
+    setCustomerReference(payload.customerReference || '');
+
+    setCompanyName(payload.companyName || defaults.companyName);
+    setCompanyAddress(payload.companyAddress || defaults.companyAddress);
+    setCompanyEmail(payload.companyEmail || defaults.companyEmail);
+    setCompanyPhone(payload.companyPhone || defaults.companyPhone);
+    setCompanyWebsite(payload.companyWebsite || defaults.companyWebsite);
+    setCompanyTaxId(payload.companyTaxId || '');
+
+    setShowBankDetails(payload.showBankDetails !== false);
+    setBankAccountHolder(payload.bankAccountHolder || defaults.bankAccountHolder);
+    setBankName(payload.bankName || defaults.bankName);
+    setBankIban(payload.bankIban || defaults.bankIban);
+    setBankBic(payload.bankBic || defaults.bankBic);
+
+    setCustomerCompany(payload.customerCompany || '');
+    setCustomerName(payload.customerName || '');
+    setCustomerAddress(payload.customerAddress || '');
+    setCustomerPostalCity(payload.customerPostalCity || '');
+    setCustomerCountry(payload.customerCountry || 'Deutschland');
+    setCustomerEmail(payload.customerEmail || '');
+    setCustomerPhone(payload.customerPhone || '');
+    setCustomerTaxId(payload.customerTaxId || '');
+
+    const loadedItems =
+      Array.isArray(payload.items) && payload.items.length > 0
+        ? payload.items.map((it, i) => ({
+            id: `row-${Date.now()}-${i}`,
+            description: it.description || '',
+            details: it.details || '',
+            quantity: Number(it.quantity) || 1,
+            unit: it.unit || 'Stk.',
+            unitPrice: Number(it.unitPrice) || 0,
+          }))
+        : [{ id: 'row-1', description: '', details: '', quantity: 1, unit: 'Stk.', unitPrice: 0 }];
+    setItems(loadedItems);
+
+    setTaxMode(payload.taxMode === 'EXCLUSIVE' ? 'EXCLUSIVE' : 'INCLUSIVE');
+    setTaxRate(typeof payload.taxRate === 'number' ? payload.taxRate : defaults.defaultTaxRate || 19);
+    setShippingCost(Number(payload.shippingCost) || 0);
+
+    const sm = (payload.shippingMethod || '').trim();
+    if (!sm) {
+      setShippingMethodPreset('');
+      setCustomShippingMethod('');
+    } else if (SHIPPING_METHOD_OPTIONS.includes(sm)) {
+      setShippingMethodPreset(sm);
+      setCustomShippingMethod('');
+    } else {
+      setShippingMethodPreset('__CUSTOM__');
+      setCustomShippingMethod(sm);
+    }
+
+    setDeliveryTime(payload.deliveryTime || '');
+    setDiscountValue(Number(payload.discountValue) || 0);
+    setDiscountType(payload.discountType === 'PERCENT' ? 'PERCENT' : 'AMOUNT');
+
+    setIntroText(payload.introText || '');
+    if (opts?.convertToInvoice) {
+      const wasDefaultQuoteNote = Object.values(DEFAULT_NOTES.QUOTE).includes(payload.notes || '');
+      setNotes(wasDefaultQuoteNote || !payload.notes ? DEFAULT_NOTES.INVOICE[nextLang] : payload.notes);
+    } else {
+      setNotes(payload.notes ?? DEFAULT_NOTES[nextType][nextLang]);
+    }
+
+    setErrorMsg(null);
+    setActiveTab('editor');
+  };
+
+  const buildPayload = (): { payload?: ManualDocumentPayload; error?: string } => {
     if (!customerName.trim() && !customerCompany.trim()) {
-      setErrorMsg('Bitte geben Sie mindestens den Namen oder die Firma des Kunden an.');
-      return;
+      return { error: 'Bitte geben Sie mindestens den Namen oder die Firma des Kunden an.' };
     }
 
     const validItems = items.filter((it) => it.description.trim().length > 0);
     if (validItems.length === 0) {
-      setErrorMsg('Bitte fügen Sie mindestens eine Position mit Beschreibung hinzu.');
-      return;
+      return { error: 'Bitte fügen Sie mindestens eine Position mit Beschreibung hinzu.' };
     }
 
-    setIsExporting(true);
-    try {
-      const payload: ManualDocumentPayload = {
+    const finalDocNumber = documentNumber.trim() || makeDocNumber(docType);
+    if (!documentNumber.trim()) {
+      setDocumentNumber(finalDocNumber);
+    }
+
+    return {
+      payload: {
         type: docType,
         language,
-        documentNumber: documentNumber.trim() || makeDocNumber(docType),
+        documentNumber: finalDocNumber,
         issueDate,
         dueOrValidDate,
         deliveryDate: docType === 'INVOICE' ? deliveryDate : undefined,
@@ -350,40 +492,199 @@ export default function DocumentBuilderClient({ defaults }: { defaults: Document
         discountType,
         introText,
         notes,
-      };
+      },
+    };
+  };
 
-      const res = await fetch('/api/admin/documents/pdf', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+  const triggerPdfDownload = async (payload: ManualDocumentPayload) => {
+    const res = await fetch('/api/admin/documents/pdf', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
 
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || 'PDF-Export fehlgeschlagen.');
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || 'PDF-Export fehlgeschlagen.');
+    }
+
+    const blob = await res.blob();
+    const contentDisposition = res.headers.get('Content-Disposition') || '';
+    const filenameMatch = contentDisposition.match(/filename="([^"]+)"/);
+    const filename = filenameMatch?.[1] || `${payload.type}_${payload.documentNumber}.pdf`;
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+
+    return filename;
+  };
+
+  const handleSaveOnly = async () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    const { payload, error } = buildPayload();
+    if (error || !payload) {
+      setErrorMsg(error || 'Ungültige Eingaben.');
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      const wasEditing = Boolean(editingDocId);
+      const saved = await saveManualDocument({ id: editingDocId, payload });
+      if (!saved.success) {
+        throw new Error(saved.error);
+      }
+      setEditingDocId(saved.document.id);
+      upsertSavedDoc(saved.document);
+      setSuccessMsg(
+        wasEditing
+          ? `Änderungen für „${saved.document.documentNumber}“ wurden gespeichert.`
+          : `Dokument „${saved.document.documentNumber}“ wurde gespeichert und ist im Verlauf abrufbar.`
+      );
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Fehler beim Speichern.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleExportPDF = async () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    const { payload, error } = buildPayload();
+    if (error || !payload) {
+      setErrorMsg(error || 'Ungültige Eingaben.');
+      return;
+    }
+
+    setIsExporting(true);
+    try {
+      // Automatically save / update in DB so every emitted quote or invoice can be retrieved & edited later
+      const saved = await saveManualDocument({ id: editingDocId, payload });
+      if (saved.success) {
+        setEditingDocId(saved.document.id);
+        upsertSavedDoc(saved.document);
       }
 
-      const blob = await res.blob();
-      const contentDisposition = res.headers.get('Content-Disposition') || '';
-      const filenameMatch = contentDisposition.match(/filename="([^"]+)"/);
-      const filename = filenameMatch?.[1] || `${docType}_${documentNumber}.pdf`;
-
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-
-      setSuccessMsg(`PDF „${filename}“ erfolgreich erstellt und heruntergeladen.`);
+      const filename = await triggerPdfDownload(payload);
+      setSuccessMsg(
+        saved.success
+          ? `PDF „${filename}“ erstellt, heruntergeladen & im Verlauf gespeichert.`
+          : `PDF „${filename}“ erfolgreich erstellt und heruntergeladen.`
+      );
     } catch (err: any) {
       setErrorMsg(err.message || 'Fehler beim Erstellen des PDFs.');
     } finally {
       setIsExporting(false);
     }
   };
+
+  const handleLoadDocument = async (
+    docId: string,
+    mode: 'edit' | 'duplicate' | 'convertToInvoice'
+  ) => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setLoadingDocId(docId);
+    try {
+      const found = await getManualDocument(docId);
+      if (!found) {
+        setErrorMsg('Dokument wurde nicht gefunden.');
+        return;
+      }
+      hydrateFromPayload(found.payload, {
+        editId: mode === 'edit' ? found.summary.id : null,
+        duplicate: mode === 'duplicate',
+        convertToInvoice: mode === 'convertToInvoice',
+      });
+      if (mode === 'edit') {
+        setSuccessMsg(`Dokument „${found.summary.documentNumber}“ zum Bearbeiten geladen.`);
+      } else if (mode === 'convertToInvoice') {
+        setSuccessMsg(
+          `Angebot „${found.summary.documentNumber}“ als neue Rechnung übernommen. Bitte prüfen & speichern.`
+        );
+      } else {
+        setSuccessMsg(`Kopie von „${found.summary.documentNumber}“ erstellt.`);
+      }
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Fehler beim Laden des Dokuments.');
+    } finally {
+      setLoadingDocId(null);
+    }
+  };
+
+  const handleQuickDownloadFromHistory = async (docId: string) => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setLoadingDocId(docId);
+    try {
+      const found = await getManualDocument(docId);
+      if (!found) {
+        setErrorMsg('Dokument wurde nicht gefunden.');
+        return;
+      }
+      const filename = await triggerPdfDownload(found.payload);
+      setSuccessMsg(`PDF „${filename}“ erneut heruntergeladen.`);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'PDF-Download fehlgeschlagen.');
+    } finally {
+      setLoadingDocId(null);
+    }
+  };
+
+  const handleDeleteSavedDoc = async (doc: SavedDocumentSummary) => {
+    if (!confirm(`Gespeichertes Dokument „${doc.documentNumber}“ dauerhaft löschen?`)) return;
+    setDeletingDocId(doc.id);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const res = await deleteManualDocument(doc.id);
+      if (!res.success) {
+        throw new Error(res.error || 'Löschen fehlgeschlagen.');
+      }
+      setSavedDocs((prev) => prev.filter((d) => d.id !== doc.id));
+      if (editingDocId === doc.id) {
+        setEditingDocId(null);
+      }
+      setSuccessMsg(`Dokument „${doc.documentNumber}“ wurde gelöscht.`);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Fehler beim Löschen.');
+    } finally {
+      setDeletingDocId(null);
+    }
+  };
+
+  const filteredSavedDocs = useMemo(() => {
+    const q = historySearch.trim().toLowerCase();
+    return savedDocs.filter((doc) => {
+      if (historyFilter !== 'ALL' && doc.type !== historyFilter) return false;
+      if (!q) return true;
+      return (
+        doc.documentNumber.toLowerCase().includes(q) ||
+        doc.customerName.toLowerCase().includes(q) ||
+        doc.customerCompany.toLowerCase().includes(q) ||
+        (doc.paymentStatus || '').toLowerCase().includes(q)
+      );
+    });
+  }, [savedDocs, historyFilter, historySearch]);
+
+  const savedInvoicesCount = useMemo(
+    () => savedDocs.filter((d) => d.type === 'INVOICE').length,
+    [savedDocs]
+  );
+  const savedQuotesCount = useMemo(
+    () => savedDocs.filter((d) => d.type === 'QUOTE').length,
+    [savedDocs]
+  );
 
   const isQuote = docType === 'QUOTE';
   const accentText = isQuote ? 'text-blue-600' : 'text-orange-600';
@@ -397,81 +698,160 @@ export default function DocumentBuilderClient({ defaults }: { defaults: Document
   return (
     <div className="space-y-6">
       {/* Top Action Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white p-5 rounded-xl border border-gray-200 shadow-xs">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Rechnung &amp; Angebot erstellen</h1>
-          <p className="text-sm text-gray-500 mt-0.5">
-            Felder manuell ausfüllen, Live-Vorschau prüfen und direkt als professionelles A4-PDF exportieren.
-          </p>
+      <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-xs space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold text-gray-900">Rechnung &amp; Angebot erstellen</h1>
+            <p className="text-sm text-gray-500 mt-0.5">
+              Felder ausfüllen, automatisch speichern, später jederzeit wiederfinden &amp; bearbeiten oder als A4-PDF exportieren.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {activeTab === 'editor' && (
+              <>
+                {/* Document Type Toggle */}
+                <div className="inline-flex rounded-lg bg-gray-100 p-1 border border-gray-200">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchType('INVOICE')}
+                    className={`px-3.5 py-1.5 rounded-md text-xs font-bold transition cursor-pointer ${
+                      docType === 'INVOICE'
+                        ? 'bg-orange-600 text-white shadow-xs'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    Rechnung
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchType('QUOTE')}
+                    className={`px-3.5 py-1.5 rounded-md text-xs font-bold transition cursor-pointer ${
+                      docType === 'QUOTE'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    Angebot / Devis
+                  </button>
+                </div>
+
+                {/* Language Select */}
+                <select
+                  value={language}
+                  onChange={(e) => handleSwitchLang(e.target.value as DocumentLang)}
+                  className="px-3 py-2 text-xs font-semibold border border-gray-300 rounded-lg bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-orange-500"
+                  title="PDF-Sprache"
+                >
+                  <option value="de">🇩🇪 Deutsch</option>
+                  <option value="fr">🇫🇷 Français</option>
+                  <option value="en">🇬🇧 English</option>
+                </select>
+
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  className="px-3.5 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg transition cursor-pointer"
+                >
+                  Neu
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSaveOnly}
+                  disabled={isSaving || isExporting}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold text-gray-800 bg-white border border-gray-300 hover:bg-gray-50 shadow-xs transition cursor-pointer disabled:opacity-60"
+                >
+                  <span>{isSaving ? 'Speichert...' : editingDocId ? 'Änderungen speichern' : 'Speichern'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExportPDF}
+                  disabled={isExporting || isSaving}
+                  className={`inline-flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-bold text-white shadow-sm transition cursor-pointer disabled:opacity-60 ${
+                    isQuote ? 'bg-blue-600 hover:bg-blue-700' : 'bg-orange-600 hover:bg-orange-700'
+                  }`}
+                >
+                  {isExporting ? (
+                    <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                    </svg>
+                  ) : (
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                    </svg>
+                  )}
+                  <span>{isExporting ? 'PDF wird erstellt...' : 'Speichern & PDF exportieren'}</span>
+                </button>
+              </>
+            )}
+
+            {activeTab === 'history' && (
+              <button
+                type="button"
+                onClick={() => {
+                  resetFormFields('INVOICE');
+                  setActiveTab('editor');
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold text-white bg-orange-600 hover:bg-orange-700 shadow-sm transition cursor-pointer"
+              >
+                <span>+ Neues Dokument erstellen</span>
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Document Type Toggle */}
+        {/* Navigation Tabs: Editor vs Saved History */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-gray-100">
           <div className="inline-flex rounded-lg bg-gray-100 p-1 border border-gray-200">
             <button
               type="button"
-              onClick={() => handleSwitchType('INVOICE')}
-              className={`px-3.5 py-1.5 rounded-md text-xs font-bold transition cursor-pointer ${
-                docType === 'INVOICE'
-                  ? 'bg-orange-600 text-white shadow-xs'
+              onClick={() => setActiveTab('editor')}
+              className={`px-4 py-1.5 rounded-md text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
+                activeTab === 'editor'
+                  ? 'bg-white text-gray-900 shadow-xs'
                   : 'text-gray-600 hover:text-gray-900'
               }`}
             >
-              Rechnung
+              <span>Editor</span>
+              {editingDocId && (
+                <span className="px-1.5 py-0.5 text-[10px] rounded bg-amber-100 text-amber-800 font-mono">
+                  Bearbeitung: {documentNumber}
+                </span>
+              )}
             </button>
             <button
               type="button"
-              onClick={() => handleSwitchType('QUOTE')}
-              className={`px-3.5 py-1.5 rounded-md text-xs font-bold transition cursor-pointer ${
-                docType === 'QUOTE'
-                  ? 'bg-blue-600 text-white shadow-xs'
+              onClick={() => setActiveTab('history')}
+              className={`px-4 py-1.5 rounded-md text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
+                activeTab === 'history'
+                  ? 'bg-white text-gray-900 shadow-xs'
                   : 'text-gray-600 hover:text-gray-900'
               }`}
             >
-              Angebot / Devis
+              <span>Gespeicherte Rechnungen &amp; Angebote</span>
+              <span className="px-1.5 py-0.5 text-[10px] rounded-full bg-gray-200 text-gray-700">
+                {savedDocs.length}
+              </span>
             </button>
           </div>
 
-          {/* Language Select */}
-          <select
-            value={language}
-            onChange={(e) => handleSwitchLang(e.target.value as DocumentLang)}
-            className="px-3 py-2 text-xs font-semibold border border-gray-300 rounded-lg bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-orange-500"
-            title="PDF-Sprache"
-          >
-            <option value="de">🇩🇪 Deutsch</option>
-            <option value="fr">🇫🇷 Français</option>
-            <option value="en">🇬🇧 English</option>
-          </select>
-
-          <button
-            type="button"
-            onClick={handleReset}
-            className="px-3.5 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg transition cursor-pointer"
-          >
-            Neu
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportPDF}
-            disabled={isExporting}
-            className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-bold text-white shadow-sm transition cursor-pointer disabled:opacity-60 ${
-              isQuote ? 'bg-blue-600 hover:bg-blue-700' : 'bg-orange-600 hover:bg-orange-700'
-            }`}
-          >
-            {isExporting ? (
-              <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-              </svg>
-            ) : (
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-              </svg>
-            )}
-            <span>{isExporting ? 'PDF wird erstellt...' : 'Als PDF exportieren'}</span>
-          </button>
+          {activeTab === 'editor' && editingDocId && (
+            <div className="flex items-center gap-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-lg">
+              <span>
+                Sie bearbeiten das gespeicherte Dokument <strong className="font-mono">{documentNumber}</strong>.
+              </span>
+              <button
+                type="button"
+                onClick={() => resetFormFields(docType)}
+                className="underline font-bold hover:text-amber-950 cursor-pointer"
+              >
+                Neues Dokument starten
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -489,7 +869,192 @@ export default function DocumentBuilderClient({ defaults }: { defaults: Document
         </div>
       )}
 
+      {/* SAVED DOCUMENTS HISTORY VIEW */}
+      {activeTab === 'history' && (
+        <div className="bg-white rounded-xl border border-gray-200 shadow-xs overflow-hidden">
+          <div className="p-4 sm:p-5 border-b border-gray-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setHistoryFilter('ALL')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  historyFilter === 'ALL'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                }`}
+              >
+                Alle ({savedDocs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setHistoryFilter('INVOICE')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  historyFilter === 'INVOICE'
+                    ? 'bg-orange-600 text-white'
+                    : 'bg-orange-50 text-orange-700 hover:bg-orange-100'
+                }`}
+              >
+                Rechnungen ({savedInvoicesCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setHistoryFilter('QUOTE')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  historyFilter === 'QUOTE'
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+                }`}
+              >
+                Angebote / Devis ({savedQuotesCount})
+              </button>
+            </div>
+
+            <div className="w-full md:w-72">
+              <input
+                type="text"
+                value={historySearch}
+                onChange={(e) => setHistorySearch(e.target.value)}
+                placeholder="Suchen nach Nr., Kunde oder Firma..."
+                className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500"
+              />
+            </div>
+          </div>
+
+          {filteredSavedDocs.length === 0 ? (
+            <div className="p-10 text-center space-y-2">
+              <div className="text-sm font-semibold text-gray-700">
+                {savedDocs.length === 0
+                  ? 'Noch keine Rechnungen oder Angebote gespeichert.'
+                  : 'Keine passenden Dokumente für diesen Filter gefunden.'}
+              </div>
+              <p className="text-xs text-gray-500">
+                Jedes erstellte oder exportierte Angebot bzw. jede Rechnung wird hier automatisch gespeichert, damit Sie es jederzeit wieder öffnen und bearbeiten können.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="bg-gray-50 border-b border-gray-200 text-[11px] uppercase tracking-wider text-gray-500">
+                    <th className="py-3 px-4 font-bold">Typ &amp; Nr.</th>
+                    <th className="py-3 px-4 font-bold">Kunde / Firma</th>
+                    <th className="py-3 px-4 font-bold">Datum</th>
+                    <th className="py-3 px-4 font-bold text-right">Betrag</th>
+                    <th className="py-3 px-4 font-bold text-right">Aktionen</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {filteredSavedDocs.map((doc) => {
+                    const isRowQuote = doc.type === 'QUOTE';
+                    const isBusy = loadingDocId === doc.id || deletingDocId === doc.id;
+                    return (
+                      <tr key={doc.id} className="hover:bg-gray-50/70 transition">
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                isRowQuote
+                                  ? 'bg-blue-100 text-blue-700'
+                                  : 'bg-orange-100 text-orange-700'
+                              }`}
+                            >
+                              {isRowQuote ? 'Angebot' : 'Rechnung'}
+                            </span>
+                            <span className="font-mono font-bold text-gray-900 text-xs">
+                              {doc.documentNumber}
+                            </span>
+                          </div>
+                          {!isRowQuote && doc.paymentStatus && (
+                            <div className="text-[11px] text-gray-500 mt-0.5">
+                              Status: <span className="font-medium text-gray-700">{doc.paymentStatus}</span>
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="py-3 px-4">
+                          {doc.customerCompany && (
+                            <div className="font-semibold text-gray-900 text-xs">
+                              {doc.customerCompany}
+                            </div>
+                          )}
+                          <div className={doc.customerCompany ? 'text-xs text-gray-600' : 'font-semibold text-gray-900 text-xs'}>
+                            {doc.customerName || '—'}
+                          </div>
+                        </td>
+
+                        <td className="py-3 px-4 whitespace-nowrap text-xs text-gray-600">
+                          <div>{formatDatePreview(doc.issueDate, doc.language)}</div>
+                          <div className="text-[10px] text-gray-400">
+                            Aktualisiert: {formatDatePreview(doc.updatedAt, 'de')}
+                          </div>
+                        </td>
+
+                        <td className="py-3 px-4 whitespace-nowrap text-right font-bold text-gray-900 text-xs">
+                          {formatMoney(doc.grandTotal, doc.language)}
+                        </td>
+
+                        <td className="py-3 px-4 whitespace-nowrap text-right">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleLoadDocument(doc.id, 'edit')}
+                              className="px-2.5 py-1.5 rounded-md text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 transition cursor-pointer disabled:opacity-50"
+                            >
+                              Bearbeiten
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleQuickDownloadFromHistory(doc.id)}
+                              className="px-2.5 py-1.5 rounded-md text-xs font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200 transition cursor-pointer disabled:opacity-50"
+                              title="PDF erneut herunterladen"
+                            >
+                              PDF
+                            </button>
+                            {isRowQuote && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleLoadDocument(doc.id, 'convertToInvoice')}
+                                className="px-2.5 py-1.5 rounded-md text-xs font-semibold bg-orange-50 text-orange-700 hover:bg-orange-100 border border-orange-200 transition cursor-pointer disabled:opacity-50"
+                                title="Aus diesem Angebot eine Rechnung erstellen"
+                              >
+                                → Rechnung
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleLoadDocument(doc.id, 'duplicate')}
+                              className="px-2.5 py-1.5 rounded-md text-xs font-semibold bg-white text-gray-600 hover:bg-gray-100 border border-gray-200 transition cursor-pointer disabled:opacity-50"
+                              title="Als neues Dokument duplizieren"
+                            >
+                              Duplizieren
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleDeleteSavedDoc(doc)}
+                              className="px-2 py-1.5 rounded-md text-xs font-semibold text-red-600 hover:bg-red-50 transition cursor-pointer disabled:opacity-50"
+                              title="Löschen"
+                            >
+                              Löschen
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Main 2-column grid: Form (left) + Live A4 Preview (right) */}
+      {activeTab === 'editor' && (
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* LEFT COLUMN: FORM */}
         <div className="xl:col-span-7 space-y-6">
@@ -1306,6 +1871,7 @@ export default function DocumentBuilderClient({ defaults }: { defaults: Document
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 }

@@ -63,6 +63,20 @@ export interface ManualDocumentPayload {
   notes?: string;
 }
 
+export interface SavedDocumentSummary {
+  id: string;
+  type: DocumentType;
+  language: DocumentLang;
+  documentNumber: string;
+  issueDate: string;
+  customerName: string;
+  customerCompany: string;
+  grandTotal: number;
+  paymentStatus: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export function calculateDocumentTotals(
   payload: Pick<
     ManualDocumentPayload,
