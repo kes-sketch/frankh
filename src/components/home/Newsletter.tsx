@@ -3,10 +3,11 @@
 import { useState, useEffect } from 'react';
 import { submitNewsletter } from '@/actions/contact';
 import { useTranslations } from 'next-intl';
+import toast from 'react-hot-toast';
 
 export default function Newsletter({ config }: { config?: any }) {
   const t = useTranslations('Home');
-  const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
+  const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'already_subscribed' | 'error'>('idle');
   const [message, setMessage] = useState('');
   const [sanitizedTitle, setSanitizedTitle] = useState('');
 
@@ -26,19 +27,24 @@ export default function Newsletter({ config }: { config?: any }) {
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const form = e.currentTarget;
     setStatus('loading');
     setMessage('');
     
-    const formData = new FormData(e.currentTarget);
-    const res = await submitNewsletter(formData);
+    const formData = new FormData(form);
+    const res: any = await submitNewsletter(formData);
     
-    if (res.error) {
+    if (res.alreadySubscribed) {
+      setStatus('already_subscribed');
+      setMessage(res.error);
+      toast(res.error, { icon: '📬', duration: 6000 });
+    } else if (res.error) {
       setStatus('error');
       setMessage(res.error);
     } else if (res.success) {
       setStatus('success');
       setMessage(res.message || t('success_msg'));
-      e.currentTarget.reset();
+      form.reset();
     }
   };
   return (
@@ -81,6 +87,12 @@ export default function Newsletter({ config }: { config?: any }) {
                   {status === 'loading' ? '...' : t('subscribe')}
                 </button>
               </div>
+              {status === 'already_subscribed' && (
+                <div className="bg-amber-50 text-amber-900 border border-amber-200 rounded-md px-3.5 py-2.5 text-sm mt-1 flex items-start gap-2">
+                  <span className="shrink-0">📬</span>
+                  <span>{message}</span>
+                </div>
+              )}
               {status === 'error' && <div className="text-red-500 text-sm mt-1">{message}</div>}
             </form>
           )}

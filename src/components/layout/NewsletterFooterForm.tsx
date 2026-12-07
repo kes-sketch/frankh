@@ -3,6 +3,7 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { submitNewsletter } from '@/actions/contact';
+import toast from 'react-hot-toast';
 
 interface Props {
   placeholder?: string;
@@ -11,19 +12,24 @@ interface Props {
 export default function NewsletterFooterForm({ placeholder = 'E-Mail-Adresse' }: Props) {
   const [email, setEmail] = useState('');
   const [error, setError] = useState('');
+  const [alreadySubscribedMsg, setAlreadySubscribedMsg] = useState('');
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError('');
+    setAlreadySubscribedMsg('');
 
     const formData = new FormData();
     formData.set('email', email);
 
     startTransition(async () => {
-      const res = await submitNewsletter(formData);
-      if (res.error) {
+      const res: any = await submitNewsletter(formData);
+      if (res.alreadySubscribed) {
+        setAlreadySubscribedMsg(res.error);
+        toast(res.error, { icon: '📬', duration: 6000 });
+      } else if (res.error) {
         setError(res.error);
       } else {
         router.push('/thank-you');
@@ -51,6 +57,12 @@ export default function NewsletterFooterForm({ placeholder = 'E-Mail-Adresse' }:
           {isPending ? '...' : 'Abonnieren'}
         </button>
       </form>
+      {alreadySubscribedMsg && (
+        <div className="mt-2.5 p-2.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900 text-xs leading-relaxed flex items-start gap-2">
+          <span className="shrink-0">📬</span>
+          <span>{alreadySubscribedMsg}</span>
+        </div>
+      )}
       {error && (
         <p className="text-red-600 text-xs mt-2">{error}</p>
       )}

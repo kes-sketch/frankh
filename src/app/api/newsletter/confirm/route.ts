@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { sendEmail, sendNewsletterWelcomeEmail, getAdminNotificationEmail } from '@/lib/mailer';
 import { escapeHtml } from '@/lib/security';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
+import prisma from '@/lib/prisma';
 
 export const dynamic = 'force-dynamic';
 
@@ -50,6 +51,15 @@ export async function GET(request: Request) {
 
     // Replay protection: each token can only trigger emails once in 24 hours
     const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://frankhausgeraete.de';
+    const cleanEmail = email.trim().toLowerCase();
+
+    // Mark subscriber as confirmed in DB
+    await prisma.newsletterSubscriber.upsert({
+      where: { email: cleanEmail },
+      update: { isConfirmed: true, confirmedAt: new Date() },
+      create: { email: cleanEmail, isConfirmed: true, confirmedAt: new Date() },
+    }).catch((err) => console.error('[Newsletter Confirm] DB upsert failed:', err));
+
     const replayCheck = await checkRateLimit(`nl_token_${signature.slice(0, 32)}`, 1, 86400);
     if (!replayCheck.success) {
       // Token already confirmed; redirect to thank-you without duplicate email dispatch

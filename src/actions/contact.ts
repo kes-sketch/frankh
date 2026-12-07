@@ -6,6 +6,10 @@ import { escapeHtml } from '@/lib/security';
 import crypto from 'crypto';
 import { SITE_URL } from '@/lib/site';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
+import prisma from '@/lib/prisma';
+
+const ALREADY_SUBSCRIBED_DE_MSG =
+  'Diese E-Mail-Adresse wurde bereits für unseren Newsletter angemeldet. Bitte überprüfen Sie Ihren Posteingang (auch im Spam-Ordner).';
 
 export async function submitContactMessage(formData: FormData) {
   try {
@@ -90,6 +94,34 @@ export async function submitNewsletter(formData: FormData) {
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(email) || email.length > 254) {
       return { error: 'Ungültige E-Mail-Adresse.' };
+    }
+
+    // Check if this email has already been used to subscribe to the newsletter
+    const existingSubscriber = await prisma.newsletterSubscriber.findUnique({
+      where: { email },
+      select: { id: true },
+    });
+
+    if (existingSubscriber) {
+      return {
+        alreadySubscribed: true,
+        error: ALREADY_SUBSCRIBED_DE_MSG,
+      };
+    }
+
+    // Persist subscriber before sending emails (race-condition safe via unique email constraint)
+    try {
+      await prisma.newsletterSubscriber.create({
+        data: { email },
+      });
+    } catch (dbErr: any) {
+      if (dbErr?.code === 'P2002') {
+        return {
+          alreadySubscribed: true,
+          error: ALREADY_SUBSCRIBED_DE_MSG,
+        };
+      }
+      throw dbErr;
     }
 
     const secret = process.env.NEWSLETTER_SECRET || process.env.NEXTAUTH_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.CRON_SECRET || process.env.DATABASE_URL;
