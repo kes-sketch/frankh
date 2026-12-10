@@ -9,6 +9,9 @@ import {
 } from '@/actions/documents';
 import {
   calculateDocumentTotals,
+  type DeliveryAddressMode,
+  type DeliveryDestination,
+  type DeliveryPaymentStatus,
   type DocumentLang,
   type DocumentLineItem,
   type DocumentType,
@@ -79,6 +82,50 @@ const DELIVERY_TIME_PRESETS = [
   '1–2 Wochen',
   'Sofort abholbereit',
 ];
+
+const DELIVERY_PAYMENT_STATUS_LABELS: Record<DocumentLang, Record<DeliveryPaymentStatus, string>> = {
+  de: {
+    PENDING_PAYMENT: 'Zahlung ausstehend',
+    PAID: 'Bezahlt',
+    PARTIAL: 'Teilbezahlt',
+    COD: 'Zahlung bei Lieferung',
+  },
+  fr: {
+    PENDING_PAYMENT: 'En attente de paiement',
+    PAID: 'Payé',
+    PARTIAL: 'Partiellement payé',
+    COD: 'Paiement à la livraison',
+  },
+  en: {
+    PENDING_PAYMENT: 'Payment Pending',
+    PAID: 'Paid',
+    PARTIAL: 'Partially Paid',
+    COD: 'Cash on Delivery',
+  },
+};
+
+const DELIVERY_STATUS_BADGE_CLASS: Record<DeliveryPaymentStatus, string> = {
+  PENDING_PAYMENT: 'bg-amber-100 text-amber-800 border-amber-300',
+  PAID: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+  PARTIAL: 'bg-blue-100 text-blue-800 border-blue-300',
+  COD: 'bg-purple-100 text-purple-800 border-purple-300',
+};
+
+function createEmptyDestination(index: number): DeliveryDestination {
+  return {
+    id: `dest-${Date.now()}-${index}-${Math.floor(Math.random() * 1000)}`,
+    label: '',
+    recipientName: '',
+    company: '',
+    address: '',
+    postalCity: '',
+    country: 'Deutschland',
+    phone: '',
+    paymentStatus: 'PENDING_PAYMENT',
+    notes: '',
+    allocations: [],
+  };
+}
 
 const DEFAULT_NOTES: Record<DocumentType, Record<DocumentLang, string>> = {
   INVOICE: {
@@ -164,6 +211,11 @@ export default function DocumentBuilderClient({
     shippingMethodPreset === '__CUSTOM__'
       ? customShippingMethod.trim()
       : shippingMethodPreset;
+
+  // Delivery Address(es) & Delivery Slip (Bordereau de livraison / Lieferschein)
+  const [deliveryAddressMode, setDeliveryAddressMode] = useState<DeliveryAddressMode>('SAME_AS_BILLING');
+  const [includeDeliverySlip, setIncludeDeliverySlip] = useState<boolean>(false);
+  const [deliveryDestinations, setDeliveryDestinations] = useState<DeliveryDestination[]>([]);
 
   // Texts
   const [introText, setIntroText] = useState('');
@@ -263,10 +315,152 @@ export default function DocumentBuilderClient({
       next.splice(idx + 1, 0, copy);
       return next;
     });
+    // Shift allocation indexes after inserted position
+    setDeliveryDestinations((prev) =>
+      prev.map((dest) => ({
+        ...dest,
+        allocations: (dest.allocations || []).map((a) =>
+          a.itemIndex > idx ? { ...a, itemIndex: a.itemIndex + 1 } : a
+        ),
+      }))
+    );
   };
 
   const removeItem = (idx: number) => {
     setItems((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== idx)));
+    setDeliveryDestinations((prev) =>
+      prev.map((dest) => ({
+        ...dest,
+        allocations: (dest.allocations || [])
+          .filter((a) => a.itemIndex !== idx)
+          .map((a) => (a.itemIndex > idx ? { ...a, itemIndex: a.itemIndex - 1 } : a)),
+      }))
+    );
+  };
+
+  // --- Delivery Destinations helpers ---
+  const handleDeliveryModeChange = (nextMode: DeliveryAddressMode) => {
+    setDeliveryAddressMode(nextMode);
+    if (nextMode === 'SINGLE_ADDRESS') {
+      setDeliveryDestinations((prev) => (prev.length >= 1 ? [prev[0]] : [createEmptyDestination(0)]));
+    } else if (nextMode === 'MULTIPLE_ADDRESSES') {
+      setIncludeDeliverySlip(true);
+      setDeliveryDestinations((prev) => {
+        if (prev.length >= 2) return prev;
+        if (prev.length === 1) return [prev[0], createEmptyDestination(1)];
+        return [createEmptyDestination(0), createEmptyDestination(1)];
+      });
+    }
+  };
+
+  const addDeliveryDestination = () => {
+    setDeliveryDestinations((prev) => [...prev, createEmptyDestination(prev.length)]);
+  };
+
+  const duplicateDeliveryDestination = (dIdx: number) => {
+    setDeliveryDestinations((prev) => {
+      const src = prev[dIdx];
+      const copy: DeliveryDestination = {
+        ...src,
+        id: `dest-${Date.now()}-${prev.length}`,
+        label: src.label ? `${src.label} (Kopie)` : '',
+        allocations: [],
+      };
+      const next = [...prev];
+      next.splice(dIdx + 1, 0, copy);
+      return next;
+    });
+  };
+
+  const removeDeliveryDestination = (dIdx: number) => {
+    setDeliveryDestinations((prev) =>
+      prev.length <= 1 ? prev : prev.filter((_, i) => i !== dIdx)
+    );
+  };
+
+  const updateDeliveryDestination = (
+    dIdx: number,
+    field: keyof DeliveryDestination,
+    value: string | DeliveryPaymentStatus
+  ) => {
+    setDeliveryDestinations((prev) =>
+      prev.map((dest, i) => (i === dIdx ? { ...dest, [field]: value } : dest))
+    );
+  };
+
+  const getAllocatedQtyForDest = (dest: DeliveryDestination, itemIdx: number): number => {
+    const found = (dest.allocations || []).find((a) => a.itemIndex === itemIdx);
+    return found ? Number(found.quantity) || 0 : 0;
+  };
+
+  const setAllocatedQtyForDest = (dIdx: number, itemIdx: number, qty: number) => {
+    const safeQty = Math.max(0, Number.isFinite(qty) ? qty : 0);
+    setDeliveryDestinations((prev) =>
+      prev.map((dest, i) => {
+        if (i !== dIdx) return dest;
+        const existing = (dest.allocations || []).filter((a) => a.itemIndex !== itemIdx);
+        if (safeQty > 0) {
+          existing.push({
+            itemIndex: itemIdx,
+            description: items[itemIdx]?.description || '',
+            unit: items[itemIdx]?.unit || 'Stk.',
+            quantity: safeQty,
+          });
+        }
+        return { ...dest, allocations: existing };
+      })
+    );
+  };
+
+  const allocationSummaryByItem = useMemo(() => {
+    return items.map((it, idx) => {
+      const ordered = Number(it.quantity) || 0;
+      const allocated = deliveryDestinations.reduce(
+        (sum, d) => sum + getAllocatedQtyForDest(d, idx),
+        0
+      );
+      return {
+        itemIndex: idx,
+        description: it.description,
+        unit: it.unit || 'Stk.',
+        ordered,
+        allocated,
+        remaining: Number((ordered - allocated).toFixed(4)),
+      };
+    });
+  }, [items, deliveryDestinations]);
+
+  const assignRemainingItemToDest = (dIdx: number, itemIdx: number) => {
+    const summary = allocationSummaryByItem[itemIdx];
+    if (!summary) return;
+    const current = getAllocatedQtyForDest(deliveryDestinations[dIdx], itemIdx);
+    const nextQty = Math.max(0, Number((current + summary.remaining).toFixed(2)));
+    setAllocatedQtyForDest(dIdx, itemIdx, nextQty);
+  };
+
+  const assignAllRemainingToDest = (dIdx: number) => {
+    setDeliveryDestinations((prev) =>
+      prev.map((dest, i) => {
+        if (i !== dIdx) return dest;
+        const nextAllocs = [...(dest.allocations || [])];
+        for (const summary of allocationSummaryByItem) {
+          if (summary.remaining > 0) {
+            const current = getAllocatedQtyForDest(dest, summary.itemIndex);
+            const target = Number((current + summary.remaining).toFixed(2));
+            const idxInArr = nextAllocs.findIndex((a) => a.itemIndex === summary.itemIndex);
+            const entry = {
+              itemIndex: summary.itemIndex,
+              description: summary.description,
+              unit: summary.unit,
+              quantity: target,
+            };
+            if (idxInArr >= 0) nextAllocs[idxInArr] = entry;
+            else nextAllocs.push(entry);
+          }
+        }
+        return { ...dest, allocations: nextAllocs };
+      })
+    );
   };
 
   const totals = useMemo(
@@ -311,6 +505,9 @@ export default function DocumentBuilderClient({
     setShippingMethodPreset('Standardversand (Paketdienst)');
     setCustomShippingMethod('');
     setDeliveryTime('');
+    setDeliveryAddressMode('SAME_AS_BILLING');
+    setIncludeDeliverySlip(false);
+    setDeliveryDestinations([]);
     setDiscountValue(0);
     setDiscountType('AMOUNT');
     setIntroText('');
@@ -416,6 +613,26 @@ export default function DocumentBuilderClient({
     }
 
     setDeliveryTime(payload.deliveryTime || '');
+    const loadedMode: DeliveryAddressMode =
+      payload.deliveryAddressMode === 'SINGLE_ADDRESS' ||
+      payload.deliveryAddressMode === 'MULTIPLE_ADDRESSES'
+        ? payload.deliveryAddressMode
+        : 'SAME_AS_BILLING';
+    setDeliveryAddressMode(loadedMode);
+    setIncludeDeliverySlip(
+      loadedMode === 'MULTIPLE_ADDRESSES' ? true : Boolean(payload.includeDeliverySlip)
+    );
+    setDeliveryDestinations(
+      Array.isArray(payload.deliveryDestinations)
+        ? payload.deliveryDestinations.map((d, idx) => ({
+            ...createEmptyDestination(idx),
+            ...d,
+            id: d.id || `dest-${Date.now()}-${idx}`,
+            paymentStatus: d.paymentStatus || 'PENDING_PAYMENT',
+            allocations: Array.isArray(d.allocations) ? d.allocations : [],
+          }))
+        : []
+    );
     setDiscountValue(Number(payload.discountValue) || 0);
     setDiscountType(payload.discountType === 'PERCENT' ? 'PERCENT' : 'AMOUNT');
 
@@ -436,10 +653,48 @@ export default function DocumentBuilderClient({
       return { error: 'Bitte geben Sie mindestens den Namen oder die Firma des Kunden an.' };
     }
 
-    const validItems = items.filter((it) => it.description.trim().length > 0);
-    if (validItems.length === 0) {
+    const validItemEntries = items
+      .map((it, originalIndex) => ({ it, originalIndex }))
+      .filter(({ it }) => it.description.trim().length > 0);
+    if (validItemEntries.length === 0) {
       return { error: 'Bitte fügen Sie mindestens eine Position mit Beschreibung hinzu.' };
     }
+
+    const originalToValidIdx = new Map<number, number>();
+    validItemEntries.forEach(({ originalIndex }, newIdx) => {
+      originalToValidIdx.set(originalIndex, newIdx);
+    });
+
+    const sanitizedDestinations: DeliveryDestination[] =
+      deliveryAddressMode === 'SAME_AS_BILLING'
+        ? []
+        : deliveryDestinations.map((dest) => ({
+            id: dest.id,
+            label: dest.label?.trim() || '',
+            recipientName: dest.recipientName?.trim() || '',
+            company: dest.company?.trim() || '',
+            address: dest.address?.trim() || '',
+            postalCity: dest.postalCity?.trim() || '',
+            country: dest.country?.trim() || '',
+            phone: dest.phone?.trim() || '',
+            paymentStatus: dest.paymentStatus || 'PENDING_PAYMENT',
+            notes: dest.notes?.trim() || '',
+            allocations:
+              deliveryAddressMode === 'MULTIPLE_ADDRESSES'
+                ? (dest.allocations || [])
+                    .filter((a) => Number(a.quantity) > 0 && originalToValidIdx.has(a.itemIndex))
+                    .map((a) => {
+                      const mappedIdx = originalToValidIdx.get(a.itemIndex)!;
+                      const matchedItem = validItemEntries[mappedIdx].it;
+                      return {
+                        itemIndex: mappedIdx,
+                        description: matchedItem.description.trim(),
+                        unit: matchedItem.unit || 'Stk.',
+                        quantity: Number(a.quantity) || 0,
+                      };
+                    })
+                : [],
+          }));
 
     const finalDocNumber = documentNumber.trim() || makeDocNumber(docType);
     if (!documentNumber.trim()) {
@@ -476,7 +731,7 @@ export default function DocumentBuilderClient({
         customerPhone: customerPhone.trim(),
         customerTaxId: customerTaxId.trim(),
         customerReference: customerReference.trim(),
-        items: validItems.map((it) => ({
+        items: validItemEntries.map(({ it }) => ({
           description: it.description.trim(),
           details: it.details?.trim() || '',
           quantity: Number(it.quantity) || 1,
@@ -488,6 +743,14 @@ export default function DocumentBuilderClient({
         shippingCost: Number(shippingCost) || 0,
         shippingMethod: effectiveShippingMethod || undefined,
         deliveryTime: deliveryTime.trim() || undefined,
+        deliveryAddressMode,
+        includeDeliverySlip:
+          deliveryAddressMode === 'MULTIPLE_ADDRESSES'
+            ? true
+            : deliveryAddressMode === 'SINGLE_ADDRESS'
+              ? includeDeliverySlip
+              : false,
+        deliveryDestinations: sanitizedDestinations,
         discountValue: Number(discountValue) || 0,
         discountType,
         introText,
@@ -1503,10 +1766,482 @@ export default function DocumentBuilderClient({
             </div>
           </div>
 
-          {/* 5. Custom Texts, Bank Details & Issuer */}
+          {/* 5. Delivery Address(es) & Bordereau de livraison / Lieferschein */}
+          <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-xs space-y-4">
+            <div className="border-b border-gray-100 pb-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-gray-800">
+                5. Lieferadresse(n) &amp; Lieferschein / Bordereau de livraison
+              </h2>
+              {deliveryAddressMode === 'MULTIPLE_ADDRESSES' && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                  + Zusatzseite im PDF aktiv
+                </span>
+              )}
+            </div>
+
+            {/* Mode Selector */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => handleDeliveryModeChange('SAME_AS_BILLING')}
+                className={`px-3 py-2.5 rounded-lg border text-xs font-bold text-left transition cursor-pointer ${
+                  deliveryAddressMode === 'SAME_AS_BILLING'
+                    ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                    : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                }`}
+              >
+                <div>Wie Rechnungsadresse</div>
+                <div className={`text-[10px] font-normal mt-0.5 ${deliveryAddressMode === 'SAME_AS_BILLING' ? 'text-slate-300' : 'text-gray-500'}`}>
+                  Keine abweichende Adresse
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleDeliveryModeChange('SINGLE_ADDRESS')}
+                className={`px-3 py-2.5 rounded-lg border text-xs font-bold text-left transition cursor-pointer ${
+                  deliveryAddressMode === 'SINGLE_ADDRESS'
+                    ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
+                    : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                }`}
+              >
+                <div>1 Lieferadresse</div>
+                <div className={`text-[10px] font-normal mt-0.5 ${deliveryAddressMode === 'SINGLE_ADDRESS' ? 'text-orange-100' : 'text-gray-500'}`}>
+                  Abweichend von Rechnungsadresse
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleDeliveryModeChange('MULTIPLE_ADDRESSES')}
+                className={`px-3 py-2.5 rounded-lg border text-xs font-bold text-left transition cursor-pointer ${
+                  deliveryAddressMode === 'MULTIPLE_ADDRESSES'
+                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                    : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                }`}
+              >
+                <div>Mehrere Lieferadressen</div>
+                <div className={`text-[10px] font-normal mt-0.5 ${deliveryAddressMode === 'MULTIPLE_ADDRESSES' ? 'text-blue-100' : 'text-gray-500'}`}>
+                  Mit Seite „Bordereau de livraison“
+                </div>
+              </button>
+            </div>
+
+            {/* SINGLE DELIVERY ADDRESS FORM */}
+            {deliveryAddressMode === 'SINGLE_ADDRESS' && deliveryDestinations[0] && (
+              <div className="p-4 rounded-lg border border-gray-200 bg-gray-50/60 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 mb-1">Empfänger / Ansprechpartner</label>
+                    <input
+                      type="text"
+                      value={deliveryDestinations[0].recipientName || ''}
+                      onChange={(e) => updateDeliveryDestination(0, 'recipientName', e.target.value)}
+                      placeholder="z. B. Max Mustermann"
+                      className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-orange-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 mb-1">Firma / Standort (optional)</label>
+                    <input
+                      type="text"
+                      value={deliveryDestinations[0].company || ''}
+                      onChange={(e) => updateDeliveryDestination(0, 'company', e.target.value)}
+                      placeholder="z. B. Lager Süd / Filiale Berlin"
+                      className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-orange-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 mb-1">Straße &amp; Hausnummer</label>
+                    <input
+                      type="text"
+                      value={deliveryDestinations[0].address || ''}
+                      onChange={(e) => updateDeliveryDestination(0, 'address', e.target.value)}
+                      placeholder="Lieferstraße 42"
+                      className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-orange-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 mb-1">PLZ &amp; Ort</label>
+                    <input
+                      type="text"
+                      value={deliveryDestinations[0].postalCity || ''}
+                      onChange={(e) => updateDeliveryDestination(0, 'postalCity', e.target.value)}
+                      placeholder="80331 München"
+                      className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-orange-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 mb-1">Land</label>
+                    <input
+                      type="text"
+                      value={deliveryDestinations[0].country || ''}
+                      onChange={(e) => updateDeliveryDestination(0, 'country', e.target.value)}
+                      placeholder="Deutschland"
+                      className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-orange-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 mb-1">Telefon (optional)</label>
+                    <input
+                      type="tel"
+                      value={deliveryDestinations[0].phone || ''}
+                      onChange={(e) => updateDeliveryDestination(0, 'phone', e.target.value)}
+                      placeholder="+49 ..."
+                      className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-orange-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 mb-1">Zahlungsstatus</label>
+                    <select
+                      value={deliveryDestinations[0].paymentStatus || 'PENDING_PAYMENT'}
+                      onChange={(e) =>
+                        updateDeliveryDestination(0, 'paymentStatus', e.target.value as DeliveryPaymentStatus)
+                      }
+                      className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-orange-500"
+                    >
+                      <option value="PENDING_PAYMENT">{DELIVERY_PAYMENT_STATUS_LABELS[language].PENDING_PAYMENT}</option>
+                      <option value="PAID">{DELIVERY_PAYMENT_STATUS_LABELS[language].PAID}</option>
+                      <option value="PARTIAL">{DELIVERY_PAYMENT_STATUS_LABELS[language].PARTIAL}</option>
+                      <option value="COD">{DELIVERY_PAYMENT_STATUS_LABELS[language].COD}</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 mb-1">Lieferhinweis (optional)</label>
+                    <input
+                      type="text"
+                      value={deliveryDestinations[0].notes || ''}
+                      onChange={(e) => updateDeliveryDestination(0, 'notes', e.target.value)}
+                      placeholder="z. B. Anlieferung über Hof B"
+                      className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-orange-500"
+                    />
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs font-semibold text-gray-700 pt-2 border-t border-gray-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeDeliverySlip}
+                    onChange={(e) => setIncludeDeliverySlip(e.target.checked)}
+                    className="rounded border-gray-300 text-orange-600 focus:ring-orange-500"
+                  />
+                  <span>Zusätzliche Seite „Lieferschein / Bordereau de livraison“ im PDF anhängen</span>
+                </label>
+              </div>
+            )}
+
+            {/* MULTIPLE DELIVERY ADDRESSES BUILDER */}
+            {deliveryAddressMode === 'MULTIPLE_ADDRESSES' && (
+              <div className="space-y-4">
+                <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-900 space-y-2">
+                  <div className="font-bold">
+                    Automatische Zusatzseite: „{language === 'fr' ? 'BORDEREAU DE LIVRAISON' : language === 'en' ? 'DELIVERY SLIP' : 'LIEFERSCHEIN'}“
+                  </div>
+                  <p className="text-[11px] text-blue-800">
+                    Ordnen Sie jeder Lieferadresse die entsprechenden Mengen und den Zahlungsstatus (standardmäßig „{DELIVERY_PAYMENT_STATUS_LABELS[language].PENDING_PAYMENT}“) zu. Das PDF erhält automatisch eine eigene Seite mit allen Adressen und Stückzahlen.
+                  </p>
+
+                  {/* Live Quantity Allocation Reconciliation */}
+                  {items.some((it) => it.description.trim()) && (
+                    <div className="pt-2 border-t border-blue-200/70 space-y-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-blue-700">
+                        Mengenabgleich (Bestellt vs. Verteilt):
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {allocationSummaryByItem
+                          .filter((s) => s.description.trim())
+                          .map((s) => {
+                            const isComplete = Math.abs(s.remaining) < 0.0001;
+                            const isOver = s.remaining < -0.0001;
+                            return (
+                              <span
+                                key={s.itemIndex}
+                                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                                  isComplete
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                    : isOver
+                                      ? 'bg-red-50 text-red-700 border-red-300'
+                                      : 'bg-amber-50 text-amber-800 border-amber-300'
+                                }`}
+                              >
+                                <span className="max-w-[160px] truncate">{s.description}</span>
+                                <span className="font-mono">
+                                  {s.allocated} / {s.ordered} {s.unit}
+                                </span>
+                                {isComplete && <span>✓</span>}
+                                {!isComplete && !isOver && <span>({s.remaining} offen)</span>}
+                                {isOver && <span>({Math.abs(s.remaining)} zu viel!)</span>}
+                              </span>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Destination Cards */}
+                <div className="space-y-3">
+                  {deliveryDestinations.map((dest, dIdx) => {
+                    const destStatus: DeliveryPaymentStatus = dest.paymentStatus || 'PENDING_PAYMENT';
+                    const destTotalUnits = (dest.allocations || []).reduce(
+                      (sum, a) => sum + (Number(a.quantity) || 0),
+                      0
+                    );
+                    return (
+                      <div
+                        key={dest.id || dIdx}
+                        className="p-4 rounded-xl border border-gray-200 bg-gray-50/60 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-gray-200">
+                          <div className="flex items-center gap-2">
+                            <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-slate-900 text-white text-xs font-bold">
+                              {dIdx + 1}
+                            </span>
+                            <span className="text-xs font-bold text-gray-800">
+                              Lieferadresse #{dIdx + 1}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${DELIVERY_STATUS_BADGE_CLASS[destStatus]}`}
+                            >
+                              {DELIVERY_PAYMENT_STATUS_LABELS[language][destStatus]}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => assignAllRemainingToDest(dIdx)}
+                              className="px-2 py-1 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded transition cursor-pointer"
+                              title="Alle noch nicht verteilten Restmengen dieser Adresse zuweisen"
+                            >
+                              Restmengen zuweisen
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => duplicateDeliveryDestination(dIdx)}
+                              className="px-2 py-1 text-[11px] font-medium text-gray-600 hover:bg-gray-200 rounded transition cursor-pointer"
+                            >
+                              Duplizieren
+                            </button>
+                            {deliveryDestinations.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => removeDeliveryDestination(dIdx)}
+                                className="px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50 rounded transition cursor-pointer"
+                              >
+                                Entfernen
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                              Standort / Bezeichnung (optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={dest.label || ''}
+                              onChange={(e) => updateDeliveryDestination(dIdx, 'label', e.target.value)}
+                              placeholder="z. B. Filiale München / Baustelle Nord"
+                              className="w-full px-2.5 py-1.5 text-xs border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                              Zahlungsstatus (für diese Lieferung)
+                            </label>
+                            <select
+                              value={destStatus}
+                              onChange={(e) =>
+                                updateDeliveryDestination(
+                                  dIdx,
+                                  'paymentStatus',
+                                  e.target.value as DeliveryPaymentStatus
+                                )
+                              }
+                              className="w-full px-2.5 py-1.5 text-xs font-semibold border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            >
+                              <option value="PENDING_PAYMENT">
+                                {DELIVERY_PAYMENT_STATUS_LABELS[language].PENDING_PAYMENT}
+                              </option>
+                              <option value="PAID">
+                                {DELIVERY_PAYMENT_STATUS_LABELS[language].PAID}
+                              </option>
+                              <option value="PARTIAL">
+                                {DELIVERY_PAYMENT_STATUS_LABELS[language].PARTIAL}
+                              </option>
+                              <option value="COD">
+                                {DELIVERY_PAYMENT_STATUS_LABELS[language].COD}
+                              </option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                              Empfänger / Kontaktperson
+                            </label>
+                            <input
+                              type="text"
+                              value={dest.recipientName || ''}
+                              onChange={(e) => updateDeliveryDestination(dIdx, 'recipientName', e.target.value)}
+                              placeholder="Vor- & Nachname"
+                              className="w-full px-2.5 py-1.5 text-xs border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                              Firma (optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={dest.company || ''}
+                              onChange={(e) => updateDeliveryDestination(dIdx, 'company', e.target.value)}
+                              placeholder="Firmenname"
+                              className="w-full px-2.5 py-1.5 text-xs border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                              Straße &amp; Hausnummer *
+                            </label>
+                            <input
+                              type="text"
+                              value={dest.address || ''}
+                              onChange={(e) => updateDeliveryDestination(dIdx, 'address', e.target.value)}
+                              placeholder="Musterstraße 12"
+                              className="w-full px-2.5 py-1.5 text-xs border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                              PLZ &amp; Ort *
+                            </label>
+                            <input
+                              type="text"
+                              value={dest.postalCity || ''}
+                              onChange={(e) => updateDeliveryDestination(dIdx, 'postalCity', e.target.value)}
+                              placeholder="70173 Stuttgart"
+                              className="w-full px-2.5 py-1.5 text-xs border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-gray-600 mb-1">Land</label>
+                            <input
+                              type="text"
+                              value={dest.country || ''}
+                              onChange={(e) => updateDeliveryDestination(dIdx, 'country', e.target.value)}
+                              placeholder="Deutschland"
+                              className="w-full px-2.5 py-1.5 text-xs border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                              Telefon / Lieferhinweis
+                            </label>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <input
+                                type="tel"
+                                value={dest.phone || ''}
+                                onChange={(e) => updateDeliveryDestination(dIdx, 'phone', e.target.value)}
+                                placeholder="Tel. +49..."
+                                className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                              />
+                              <input
+                                type="text"
+                                value={dest.notes || ''}
+                                onChange={(e) => updateDeliveryDestination(dIdx, 'notes', e.target.value)}
+                                placeholder="Hinweis..."
+                                className="w-full px-2 py-1.5 text-xs border border-gray-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Item Quantity Allocation for this Destination */}
+                        <div className="pt-2.5 border-t border-gray-200 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+                              Artikel &amp; Mengen für Adresse #{dIdx + 1}
+                            </span>
+                            <span className="text-[11px] font-bold text-slate-700">
+                              Gesamt: {destTotalUnits}
+                            </span>
+                          </div>
+                          <div className="space-y-1.5">
+                            {items.map((it, itemIdx) => {
+                              const allocatedHere = getAllocatedQtyForDest(dest, itemIdx);
+                              const itemSummary = allocationSummaryByItem[itemIdx];
+                              const rem = itemSummary?.remaining ?? 0;
+                              return (
+                                <div
+                                  key={it.id || itemIdx}
+                                  className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-gray-200"
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <div className="text-xs font-medium text-gray-800 truncate">
+                                      {it.description.trim() || (
+                                        <span className="text-gray-400 italic">Position #{itemIdx + 1}</span>
+                                      )}
+                                    </div>
+                                    <div className="text-[10px] text-gray-400">
+                                      Bestellt: {it.quantity} {it.unit || 'Stk.'}
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="1"
+                                      value={allocatedHere}
+                                      onChange={(e) =>
+                                        setAllocatedQtyForDest(
+                                          dIdx,
+                                          itemIdx,
+                                          parseFloat(e.target.value) || 0
+                                        )
+                                      }
+                                      className="w-20 px-2 py-1 text-xs font-bold text-right border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                    />
+                                    <span className="text-[11px] text-gray-500 w-9">
+                                      {it.unit || 'Stk.'}
+                                    </span>
+                                    {rem > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => assignRemainingItemToDest(dIdx, itemIdx)}
+                                        className="px-1.5 py-1 text-[10px] font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded border border-blue-200 cursor-pointer"
+                                        title={`Restmenge (${rem}) hier zuweisen`}
+                                      >
+                                        +{rem}
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={addDeliveryDestination}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition cursor-pointer"
+                >
+                  <span>+</span>
+                  <span>Weitere Lieferadresse hinzufügen</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 6. Custom Texts, Bank Details & Issuer */}
           <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-xs space-y-4">
             <h2 className="text-sm font-bold uppercase tracking-wider text-gray-800 border-b border-gray-100 pb-2.5">
-              5. Texte, Bankverbindung &amp; Absender
+              6. Texte, Bankverbindung &amp; Absender
             </h2>
 
             <div>
@@ -1759,7 +2494,9 @@ export default function DocumentBuilderClient({
 
               {/* Delivery Info (left) + Totals Preview (right) */}
               <div className="flex flex-col sm:flex-row items-start justify-between gap-4">
-                {(effectiveShippingMethod || deliveryTime.trim()) ? (
+                {(effectiveShippingMethod ||
+                  deliveryTime.trim() ||
+                  (deliveryAddressMode !== 'SAME_AS_BILLING' && deliveryDestinations.length > 0)) ? (
                   <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-[10px] space-y-1.5 w-full sm:w-48 shrink-0">
                     <div className="font-bold text-gray-800">
                       {language === 'fr'
@@ -1790,6 +2527,72 @@ export default function DocumentBuilderClient({
                               : 'Lieferzeit:'}
                         </div>
                         <div className="font-semibold text-gray-900">{deliveryTime.trim()}</div>
+                      </div>
+                    )}
+                    {deliveryAddressMode === 'SINGLE_ADDRESS' && deliveryDestinations[0] && (
+                      <div className="pt-1 border-t border-gray-200 space-y-0.5">
+                        <div className="text-gray-500">
+                          {language === 'fr'
+                            ? 'Adresse de livraison :'
+                            : language === 'en'
+                              ? 'Delivery Address:'
+                              : 'Lieferadresse:'}
+                        </div>
+                        {deliveryDestinations[0].company && (
+                          <div className="font-semibold text-gray-900">{deliveryDestinations[0].company}</div>
+                        )}
+                        {deliveryDestinations[0].recipientName && (
+                          <div className="text-gray-800">{deliveryDestinations[0].recipientName}</div>
+                        )}
+                        {deliveryDestinations[0].address && (
+                          <div className="text-gray-700">{deliveryDestinations[0].address}</div>
+                        )}
+                        {deliveryDestinations[0].postalCity && (
+                          <div className="text-gray-700">{deliveryDestinations[0].postalCity}</div>
+                        )}
+                        <div className="pt-1">
+                          <span
+                            className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-bold border ${
+                              DELIVERY_STATUS_BADGE_CLASS[
+                                deliveryDestinations[0].paymentStatus || 'PENDING_PAYMENT'
+                              ]
+                            }`}
+                          >
+                            {
+                              DELIVERY_PAYMENT_STATUS_LABELS[language][
+                                deliveryDestinations[0].paymentStatus || 'PENDING_PAYMENT'
+                              ]
+                            }
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                    {deliveryAddressMode === 'MULTIPLE_ADDRESSES' && deliveryDestinations.length > 0 && (
+                      <div className="pt-1 border-t border-gray-200">
+                        <div className="text-gray-500">
+                          {language === 'fr'
+                            ? 'Adresses de livraison :'
+                            : language === 'en'
+                              ? 'Delivery Addresses:'
+                              : 'Lieferadressen:'}
+                        </div>
+                        <div className={`font-bold ${accentText}`}>
+                          {deliveryDestinations.length}{' '}
+                          {language === 'fr'
+                            ? 'adresses'
+                            : language === 'en'
+                              ? 'addresses'
+                              : 'Lieferadressen'}
+                        </div>
+                        <div className="text-[9px] text-gray-500">
+                          (
+                          {language === 'fr'
+                            ? 'voir Bordereau de livraison'
+                            : language === 'en'
+                              ? 'see Delivery Slip'
+                              : 'siehe Lieferschein'}
+                          )
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1869,6 +2672,92 @@ export default function DocumentBuilderClient({
               )}
             </div>
           </div>
+
+          {/* LIVE PAGE 2 PREVIEW: BORDEREAU DE LIVRAISON / LIEFERSCHEIN */}
+          {((deliveryAddressMode === 'MULTIPLE_ADDRESSES' && deliveryDestinations.length > 0) ||
+            (deliveryAddressMode === 'SINGLE_ADDRESS' && includeDeliverySlip && deliveryDestinations.length > 0)) && (
+            <div className="mt-4 bg-white rounded-xl border border-gray-200 shadow-lg overflow-hidden">
+              <div className={`h-1.5 w-full ${accentBg}`} />
+              <div className="p-5 text-xs text-gray-700 space-y-3">
+                <div className="flex items-start justify-between gap-2 border-b border-gray-200 pb-3">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase text-gray-400">Seite 2 (PDF-Anhang)</div>
+                    <div className={`text-sm font-black tracking-wide ${accentText}`}>
+                      {language === 'fr'
+                        ? 'BORDEREAU DE LIVRAISON'
+                        : language === 'en'
+                          ? 'DELIVERY SLIP'
+                          : 'LIEFERSCHEIN'}
+                    </div>
+                  </div>
+                  <div className="text-right text-[10px] text-gray-500">
+                    <div className="font-mono font-bold text-gray-800">{documentNumber}</div>
+                    <div>{formatDatePreview(issueDate, language)}</div>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  {deliveryDestinations.map((dest, dIdx) => {
+                    const st: DeliveryPaymentStatus = dest.paymentStatus || 'PENDING_PAYMENT';
+                    const allocs =
+                      deliveryAddressMode === 'MULTIPLE_ADDRESSES'
+                        ? (dest.allocations || []).filter((a) => Number(a.quantity) > 0)
+                        : items
+                            .map((it, idx) => ({
+                              itemIndex: idx,
+                              description: it.description,
+                              unit: it.unit || 'Stk.',
+                              quantity: Number(it.quantity) || 0,
+                            }))
+                            .filter((a) => a.quantity > 0);
+                    return (
+                      <div
+                        key={dest.id || dIdx}
+                        className="border border-gray-200 rounded-lg overflow-hidden text-[10px]"
+                      >
+                        <div className="bg-slate-100 px-3 py-1.5 flex items-center justify-between gap-2 border-b border-gray-200">
+                          <span className="font-bold text-gray-900 truncate">
+                            #{dIdx + 1} {dest.label || dest.company || dest.recipientName || 'Lieferadresse'}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold border shrink-0 ${DELIVERY_STATUS_BADGE_CLASS[st]}`}
+                          >
+                            {DELIVERY_PAYMENT_STATUS_LABELS[language][st]}
+                          </span>
+                        </div>
+                        <div className="p-2.5 space-y-1.5">
+                          <div className="text-gray-600">
+                            {[dest.company, dest.recipientName, dest.address, dest.postalCity, dest.country]
+                              .filter(Boolean)
+                              .join(', ') || <span className="italic text-gray-400">Adresse eingeben...</span>}
+                          </div>
+                          {allocs.length > 0 ? (
+                            <div className="border-t border-gray-100 pt-1.5 space-y-0.5">
+                              {allocs.map((a, aIdx) => {
+                                const it = items[a.itemIndex];
+                                return (
+                                  <div key={aIdx} className="flex justify-between gap-2">
+                                    <span className="text-gray-800 truncate">
+                                      {it?.description || a.description || `Position #${a.itemIndex + 1}`}
+                                    </span>
+                                    <span className={`font-bold shrink-0 ${accentText}`}>
+                                      {a.quantity} {it?.unit || a.unit || 'Stk.'}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <div className="text-gray-400 italic">Noch keine Mengen zugeordnet</div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
       )}

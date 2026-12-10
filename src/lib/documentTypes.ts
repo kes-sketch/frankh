@@ -2,6 +2,8 @@ export type DocumentType = 'INVOICE' | 'QUOTE';
 export type DocumentLang = 'de' | 'fr' | 'en';
 export type TaxMode = 'INCLUSIVE' | 'EXCLUSIVE';
 export type DiscountType = 'AMOUNT' | 'PERCENT';
+export type DeliveryAddressMode = 'SAME_AS_BILLING' | 'SINGLE_ADDRESS' | 'MULTIPLE_ADDRESSES';
+export type DeliveryPaymentStatus = 'PENDING_PAYMENT' | 'PAID' | 'PARTIAL' | 'COD';
 
 export interface DocumentLineItem {
   id?: string;
@@ -10,6 +12,27 @@ export interface DocumentLineItem {
   quantity: number;
   unit?: string;
   unitPrice: number;
+}
+
+export interface DeliveryItemAllocation {
+  itemIndex: number;
+  description?: string;
+  unit?: string;
+  quantity: number;
+}
+
+export interface DeliveryDestination {
+  id?: string;
+  label?: string;
+  recipientName?: string;
+  company?: string;
+  address?: string;
+  postalCity?: string;
+  country?: string;
+  phone?: string;
+  paymentStatus?: DeliveryPaymentStatus;
+  notes?: string;
+  allocations?: DeliveryItemAllocation[];
 }
 
 export interface ManualDocumentPayload {
@@ -57,6 +80,11 @@ export interface ManualDocumentPayload {
   deliveryTime?: string; // Lieferzeit / Délai de livraison
   discountValue: number;
   discountType: DiscountType;
+
+  // Delivery Address(es) & Delivery Slip (Lieferschein / Bordereau de livraison)
+  deliveryAddressMode?: DeliveryAddressMode;
+  includeDeliverySlip?: boolean;
+  deliveryDestinations?: DeliveryDestination[];
 
   // Custom Texts
   introText?: string;

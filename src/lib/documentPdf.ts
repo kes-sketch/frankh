@@ -4,6 +4,8 @@ import fs from 'fs';
 import path from 'path';
 import {
   calculateDocumentTotals,
+  type DeliveryDestination,
+  type DeliveryPaymentStatus,
   type DocumentLang,
   type ManualDocumentPayload,
 } from '@/lib/documentTypes';
@@ -45,6 +47,20 @@ const LABELS: Record<
     deliverySectionTitle: string;
     shippingMethodLabel: string;
     deliveryTimeLabel: string;
+    deliveryAddressLabel: string;
+    multiDeliveryLabel: string;
+    multiDeliverySeeSlip: string;
+    deliverySlipTitle: string;
+    deliverySlipSubInvoice: string;
+    deliverySlipSubQuote: string;
+    deliveryAddressItemPrefix: string;
+    deliveryNoteLabel: string;
+    addressTotalQty: string;
+    noItemsAllocated: string;
+    deliverySummaryTitle: string;
+    deliverySummaryAddresses: string;
+    deliverySummaryUnits: string;
+    paymentStatuses: Record<DeliveryPaymentStatus, string>;
     bankTitle: string;
     accountHolder: string;
     bank: string;
@@ -89,6 +105,25 @@ const LABELS: Record<
     deliverySectionTitle: 'Lieferinformationen',
     shippingMethodLabel: 'Lieferart:',
     deliveryTimeLabel: 'Lieferzeit:',
+    deliveryAddressLabel: 'Lieferadresse:',
+    multiDeliveryLabel: 'Lieferadressen:',
+    multiDeliverySeeSlip: 'siehe Lieferschein (Folgeseite)',
+    deliverySlipTitle: 'LIEFERSCHEIN',
+    deliverySlipSubInvoice: 'Lieferaufteilung zu Rechnung Nr.',
+    deliverySlipSubQuote: 'Lieferaufteilung zu Angebot Nr.',
+    deliveryAddressItemPrefix: 'Lieferadresse',
+    deliveryNoteLabel: 'Lieferhinweis:',
+    addressTotalQty: 'Gesamtmenge für diese Adresse:',
+    noItemsAllocated: 'Keine Artikel für diese Adresse zugeordnet.',
+    deliverySummaryTitle: 'Gesamtübersicht Lieferaufteilung',
+    deliverySummaryAddresses: 'Lieferadressen',
+    deliverySummaryUnits: 'Artikel gesamt',
+    paymentStatuses: {
+      PENDING_PAYMENT: 'Zahlung ausstehend',
+      PAID: 'Bezahlt',
+      PARTIAL: 'Teilbezahlt',
+      COD: 'Zahlung bei Lieferung',
+    },
     bankTitle: 'Bankverbindung',
     accountHolder: 'Kontoinhaber:',
     bank: 'Bank:',
@@ -132,6 +167,25 @@ const LABELS: Record<
     deliverySectionTitle: 'Informations de livraison',
     shippingMethodLabel: 'Type de livraison :',
     deliveryTimeLabel: 'Délai de livraison :',
+    deliveryAddressLabel: 'Adresse de livraison :',
+    multiDeliveryLabel: 'Adresses de livraison :',
+    multiDeliverySeeSlip: 'voir Bordereau de livraison (page suivante)',
+    deliverySlipTitle: 'BORDEREAU DE LIVRAISON',
+    deliverySlipSubInvoice: 'Répartition des livraisons — Facture N°',
+    deliverySlipSubQuote: 'Répartition des livraisons — Devis N°',
+    deliveryAddressItemPrefix: 'Adresse de livraison',
+    deliveryNoteLabel: 'Instruction :',
+    addressTotalQty: 'Quantité totale pour cette adresse :',
+    noItemsAllocated: 'Aucun article attribué à cette adresse.',
+    deliverySummaryTitle: 'Récapitulatif des livraisons',
+    deliverySummaryAddresses: 'adresses de livraison',
+    deliverySummaryUnits: 'articles au total',
+    paymentStatuses: {
+      PENDING_PAYMENT: 'En attente de paiement',
+      PAID: 'Payé',
+      PARTIAL: 'Partiellement payé',
+      COD: 'Paiement à la livraison',
+    },
     bankTitle: 'Coordonnées bancaires',
     accountHolder: 'Titulaire :',
     bank: 'Banque :',
@@ -175,6 +229,25 @@ const LABELS: Record<
     deliverySectionTitle: 'Delivery Information',
     shippingMethodLabel: 'Delivery Method:',
     deliveryTimeLabel: 'Delivery Time:',
+    deliveryAddressLabel: 'Delivery Address:',
+    multiDeliveryLabel: 'Delivery Addresses:',
+    multiDeliverySeeSlip: 'see Delivery Slip (next page)',
+    deliverySlipTitle: 'DELIVERY SLIP',
+    deliverySlipSubInvoice: 'Delivery Allocation — Invoice No.',
+    deliverySlipSubQuote: 'Delivery Allocation — Quote No.',
+    deliveryAddressItemPrefix: 'Delivery Address',
+    deliveryNoteLabel: 'Delivery Note:',
+    addressTotalQty: 'Total quantity for this address:',
+    noItemsAllocated: 'No items allocated to this address.',
+    deliverySummaryTitle: 'Delivery Allocation Summary',
+    deliverySummaryAddresses: 'delivery addresses',
+    deliverySummaryUnits: 'total items',
+    paymentStatuses: {
+      PENDING_PAYMENT: 'Payment Pending',
+      PAID: 'Paid',
+      PARTIAL: 'Partially Paid',
+      COD: 'Cash on Delivery',
+    },
     bankTitle: 'Bank Details',
     accountHolder: 'Account Holder:',
     bank: 'Bank:',
@@ -198,6 +271,36 @@ function formatDateStr(dateStr: string | undefined, lang: DocumentLang): string 
   if (isNaN(d.getTime())) return dateStr;
   const locale = lang === 'fr' ? 'fr-FR' : lang === 'en' ? 'en-GB' : 'de-DE';
   return new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(d);
+}
+
+function getDeliveryStatusStyle(status: DeliveryPaymentStatus | undefined) {
+  switch (status) {
+    case 'PAID':
+      return { bg: '#dcfce7', border: '#22c55e', text: '#15803d' };
+    case 'PARTIAL':
+      return { bg: '#dbeafe', border: '#3b82f6', text: '#1d4ed8' };
+    case 'COD':
+      return { bg: '#f3e8ff', border: '#a855f7', text: '#7e22ce' };
+    case 'PENDING_PAYMENT':
+    default:
+      return { bg: '#fef3c7', border: '#f59e0b', text: '#b45309' };
+  }
+}
+
+function hasDestinationContent(dest: DeliveryDestination): boolean {
+  return Boolean(
+    dest.label?.trim() ||
+    dest.company?.trim() ||
+    dest.recipientName?.trim() ||
+    dest.address?.trim() ||
+    dest.postalCity?.trim() ||
+    dest.phone?.trim() ||
+    (dest.allocations && dest.allocations.some((a) => Number(a.quantity) > 0))
+  );
+}
+
+function formatQty(qty: number): string {
+  return Number.isInteger(qty) ? String(qty) : qty.toFixed(2).replace(/\.?0+$/, '');
 }
 
 async function resolveLogoBuffer(): Promise<Buffer | null> {
@@ -473,12 +576,35 @@ export async function generateManualDocumentPDF(payload: ManualDocumentPayload):
       // --- 6. DELIVERY INFO (LEFT) & TOTALS BLOCK (RIGHT) ---
       const shippingMethodText = (payload.shippingMethod || '').trim();
       const deliveryTimeText = (payload.deliveryTime || '').trim();
-      const hasDeliveryInfo = Boolean(shippingMethodText || deliveryTimeText);
+      const deliveryMode = payload.deliveryAddressMode || 'SAME_AS_BILLING';
+      const validDestinations = (payload.deliveryDestinations || []).filter(hasDestinationContent);
+      const isMultiDelivery = deliveryMode === 'MULTIPLE_ADDRESSES' && validDestinations.length > 0;
+      const singleDest = deliveryMode === 'SINGLE_ADDRESS' && validDestinations.length > 0 ? validDestinations[0] : null;
+
+      // Build single-address lines if applicable
+      const singleDestLines: string[] = [];
+      if (singleDest) {
+        if (singleDest.label?.trim()) singleDestLines.push(singleDest.label.trim());
+        if (singleDest.company?.trim()) singleDestLines.push(singleDest.company.trim());
+        if (singleDest.recipientName?.trim()) singleDestLines.push(singleDest.recipientName.trim());
+        if (singleDest.address?.trim()) singleDestLines.push(singleDest.address.trim());
+        if (singleDest.postalCity?.trim()) singleDestLines.push(singleDest.postalCity.trim());
+        if (singleDest.country?.trim()) singleDestLines.push(singleDest.country.trim());
+        if (singleDest.phone?.trim()) singleDestLines.push(`Tel.: ${singleDest.phone.trim()}`);
+      }
+      const singleDestStatus: DeliveryPaymentStatus = singleDest?.paymentStatus || 'PENDING_PAYMENT';
+      const singleDestStatusLabel = L.paymentStatuses[singleDestStatus] || L.paymentStatuses.PENDING_PAYMENT;
+
+      const hasDeliveryInfo = Boolean(
+        shippingMethodText || deliveryTimeText || singleDestLines.length > 0 || isMultiDelivery
+      );
 
       // Measure delivery card height in advance for clean page-break calculation
       let deliveryCardH = 0;
       let shipMethodValH = 0;
       let delivTimeValH = 0;
+      let singleAddrBlockH = 0;
+      let multiAddrBlockH = 0;
       if (hasDeliveryInfo) {
         doc.font('Helvetica-Bold').fontSize(8.5);
         if (shippingMethodText) {
@@ -487,11 +613,32 @@ export async function generateManualDocumentPDF(payload: ManualDocumentPayload):
         if (deliveryTimeText) {
           delivTimeValH = doc.heightOfString(deliveryTimeText, { width: 184 });
         }
+        if (singleDestLines.length > 0) {
+          doc.font('Helvetica').fontSize(8);
+          const joined = singleDestLines.join('\n');
+          singleAddrBlockH = 12 + doc.heightOfString(joined, { width: 184, lineGap: 1.5 }) + 20; // +20 for status pill
+        }
+        if (isMultiDelivery) {
+          doc.font('Helvetica-Bold').fontSize(8.5);
+          const mLine1 = `${validDestinations.length} ${L.deliverySummaryAddresses}`;
+          doc.font('Helvetica').fontSize(7.8);
+          const mLine2 = `(${L.multiDeliverySeeSlip})`;
+          multiAddrBlockH =
+            12 +
+            doc.heightOfString(mLine1, { width: 184 }) +
+            2 +
+            doc.heightOfString(mLine2, { width: 184 });
+        }
+
+        const hasBelowMethod = Boolean(deliveryTimeText || singleDestLines.length > 0 || isMultiDelivery);
+        const hasBelowTime = Boolean(singleDestLines.length > 0 || isMultiDelivery);
         deliveryCardH =
           28 +
-          (shippingMethodText ? 11 + shipMethodValH + (deliveryTimeText ? 8 : 0) : 0) +
-          (deliveryTimeText ? 11 + delivTimeValH : 0) +
-          8;
+          (shippingMethodText ? 11 + shipMethodValH + (hasBelowMethod ? 8 : 0) : 0) +
+          (deliveryTimeText ? 11 + delivTimeValH + (hasBelowTime ? 8 : 0) : 0) +
+          singleAddrBlockH +
+          multiAddrBlockH +
+          10;
       }
 
       const estimatedTotalsH = Math.max(130, deliveryCardH + 20);
@@ -504,7 +651,7 @@ export async function generateManualDocumentPDF(payload: ManualDocumentPayload):
       cursorY += 10;
       const sectionStartY = cursorY;
 
-      // Left column: Delivery method & delivery time (stacked)
+      // Left column: Delivery method, delivery time & delivery address summary
       let leftEndY = sectionStartY;
       if (hasDeliveryInfo) {
         const cardX = 50;
@@ -517,13 +664,16 @@ export async function generateManualDocumentPDF(payload: ManualDocumentPayload):
           .text(L.deliverySectionTitle, cardX + 12, dy, { width: 184 });
         dy += 16;
 
+        const hasBelowMethod = Boolean(deliveryTimeText || singleDestLines.length > 0 || isMultiDelivery);
+        const hasBelowTime = Boolean(singleDestLines.length > 0 || isMultiDelivery);
+
         if (shippingMethodText) {
           doc.font('Helvetica').fontSize(8).fillColor('#64748b')
             .text(L.shippingMethodLabel, cardX + 12, dy, { width: 184 });
           dy += 11;
           doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#0f172a')
             .text(shippingMethodText, cardX + 12, dy, { width: 184 });
-          dy += shipMethodValH + (deliveryTimeText ? 8 : 0);
+          dy += shipMethodValH + (hasBelowMethod ? 8 : 0);
         }
 
         if (deliveryTimeText) {
@@ -532,6 +682,40 @@ export async function generateManualDocumentPDF(payload: ManualDocumentPayload):
           dy += 11;
           doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#0f172a')
             .text(deliveryTimeText, cardX + 12, dy, { width: 184 });
+          dy += delivTimeValH + (hasBelowTime ? 8 : 0);
+        }
+
+        if (singleDestLines.length > 0) {
+          doc.font('Helvetica').fontSize(8).fillColor('#64748b')
+            .text(L.deliveryAddressLabel, cardX + 12, dy, { width: 184 });
+          dy += 11;
+          const joined = singleDestLines.join('\n');
+          doc.font('Helvetica').fontSize(8).fillColor('#0f172a')
+            .text(joined, cardX + 12, dy, { width: 184, lineGap: 1.5 });
+          dy += doc.heightOfString(joined, { width: 184, lineGap: 1.5 }) + 5;
+
+          // Status pill for single delivery address
+          const stStyle = getDeliveryStatusStyle(singleDestStatus);
+          doc.font('Helvetica-Bold').fontSize(7.2);
+          const pillW = Math.min(184, doc.widthOfString(singleDestStatusLabel) + 14);
+          doc.roundedRect(cardX + 12, dy, pillW, 14, 3).fill(stStyle.bg);
+          doc.roundedRect(cardX + 12, dy, pillW, 14, 3).strokeColor(stStyle.border).lineWidth(0.6).stroke();
+          doc.fillColor(stStyle.text).text(singleDestStatusLabel, cardX + 19, dy + 3.5, {
+            width: pillW - 14,
+            lineBreak: false,
+          });
+        }
+
+        if (isMultiDelivery) {
+          doc.font('Helvetica').fontSize(8).fillColor('#64748b')
+            .text(L.multiDeliveryLabel, cardX + 12, dy, { width: 184 });
+          dy += 11;
+          const mLine1 = `${validDestinations.length} ${L.deliverySummaryAddresses}`;
+          doc.font('Helvetica-Bold').fontSize(8.5).fillColor(accentColor)
+            .text(mLine1, cardX + 12, dy, { width: 184 });
+          dy += doc.heightOfString(mLine1, { width: 184 }) + 2;
+          doc.font('Helvetica').fontSize(7.8).fillColor('#475569')
+            .text(`(${L.multiDeliverySeeSlip})`, cardX + 12, dy, { width: 184 });
         }
 
         leftEndY = sectionStartY - 2 + deliveryCardH;
@@ -641,6 +825,260 @@ export async function generateManualDocumentPDF(payload: ManualDocumentPayload):
         doc.font('Helvetica').fontSize(8.5).fillColor('#475569')
           .text(payload.notes!.trim(), 50, cursorY, { width: 495, lineGap: 2 });
         cursorY += doc.heightOfString(payload.notes!.trim(), { width: 495, lineGap: 2 }) + 14;
+      }
+
+      // --- 7B. DEDICATED DELIVERY SLIP PAGE(S) (BORDEREAU DE LIVRAISON / LIEFERSCHEIN) ---
+      const shouldRenderDeliverySlip =
+        (deliveryMode === 'MULTIPLE_ADDRESSES' && validDestinations.length > 0) ||
+        (deliveryMode === 'SINGLE_ADDRESS' && Boolean(payload.includeDeliverySlip) && validDestinations.length > 0);
+
+      if (shouldRenderDeliverySlip) {
+        const drawDeliverySlipHeader = (isContinuation = false) => {
+          doc.addPage();
+          doc.rect(0, 0, 595.28, 6).fill(accentColor);
+
+          const topY = 30;
+          if (logoBuffer) {
+            try {
+              doc.image(logoBuffer, 50, topY, { fit: [130, 38] });
+            } catch {
+              doc.fillColor(accentColor).font('Helvetica-Bold').fontSize(15)
+                .text(payload.companyName || 'FRANK HAUSGERÄTE', 50, topY + 6);
+            }
+          } else {
+            doc.fillColor(accentColor).font('Helvetica-Bold').fontSize(15)
+              .text(payload.companyName || 'FRANK HAUSGERÄTE', 50, topY + 6);
+          }
+
+          doc.fillColor(accentColor).font('Helvetica-Bold').fontSize(18)
+            .text(L.deliverySlipTitle, 210, topY, { width: 335, align: 'right' });
+
+          const subPrefix = isQuote ? L.deliverySlipSubQuote : L.deliverySlipSubInvoice;
+          doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#334155')
+            .text(`${subPrefix} ${payload.documentNumber || '-'}`, 210, topY + 23, {
+              width: 335,
+              align: 'right',
+            });
+
+          const metaParts = [
+            `${L.issueDate} ${formatDateStr(payload.issueDate, lang)}`,
+            shippingMethodText ? `${L.shippingMethodLabel} ${shippingMethodText}` : '',
+            deliveryTimeText ? `${L.deliveryTimeLabel} ${deliveryTimeText}` : '',
+          ].filter(Boolean);
+          doc.font('Helvetica').fontSize(8).fillColor('#64748b')
+            .text(metaParts.join('  •  '), 210, topY + 35, { width: 335, align: 'right' });
+
+          const hrY = topY + 54;
+          drawHr(hrY, '#cbd5e1', 1);
+
+          if (!isContinuation) {
+            const customerDisplay = [payload.customerCompany, payload.customerName].filter(Boolean).join(' — ');
+            if (customerDisplay) {
+              doc.font('Helvetica').fontSize(8).fillColor('#64748b')
+                .text(`${isQuote ? L.recipientQuote : L.recipientInvoice}: `, 50, hrY + 8, { continued: true })
+                .font('Helvetica-Bold').fillColor('#0f172a').text(customerDisplay);
+              return hrY + 26;
+            }
+          }
+          return hrY + 14;
+        };
+
+        let slipY = drawDeliverySlipHeader(false);
+        let grandAllocatedUnits = 0;
+        const statusCounts: Partial<Record<DeliveryPaymentStatus, number>> = {};
+
+        for (let dIdx = 0; dIdx < validDestinations.length; dIdx++) {
+          const dest = validDestinations[dIdx];
+          const destStatus: DeliveryPaymentStatus = dest.paymentStatus || 'PENDING_PAYMENT';
+          statusCounts[destStatus] = (statusCounts[destStatus] || 0) + 1;
+          const statusLabel = L.paymentStatuses[destStatus] || L.paymentStatuses.PENDING_PAYMENT;
+          const stStyle = getDeliveryStatusStyle(destStatus);
+
+          // Resolve allocated items for this destination
+          const rawAllocations = (dest.allocations || []).filter((a) => Number(a.quantity) > 0);
+          const resolvedItems: Array<{ description: string; unit: string; quantity: number }> =
+            rawAllocations.length > 0
+              ? rawAllocations.map((a) => {
+                  const matched = items[a.itemIndex];
+                  return {
+                    description: (matched?.description || a.description || '-').trim(),
+                    unit: matched?.unit || a.unit || 'Stk.',
+                    quantity: Number(a.quantity) || 0,
+                  };
+                })
+              : deliveryMode === 'SINGLE_ADDRESS'
+                ? items.map((it) => ({
+                    description: (it.description || '-').trim(),
+                    unit: it.unit || 'Stk.',
+                    quantity: Number(it.quantity) || 0,
+                  }))
+                : [];
+
+          const destTotalQty = resolvedItems.reduce((s, r) => s + r.quantity, 0);
+          grandAllocatedUnits += destTotalQty;
+
+          // Build address display lines
+          const destAddressLines: string[] = [];
+          if (dest.company?.trim()) destAddressLines.push(dest.company.trim());
+          if (dest.recipientName?.trim()) destAddressLines.push(dest.recipientName.trim());
+          const streetCity = [dest.address?.trim(), dest.postalCity?.trim(), dest.country?.trim()]
+            .filter(Boolean)
+            .join(', ');
+          if (streetCity) destAddressLines.push(streetCity);
+          if (dest.phone?.trim()) destAddressLines.push(`Tel.: ${dest.phone.trim()}`);
+          const destNoteText = (dest.notes || '').trim();
+
+          // Measure card height before drawing
+          const headerH = 26;
+          doc.font('Helvetica').fontSize(8.5);
+          const addrJoined = destAddressLines.join('\n');
+          const addrH = addrJoined ? doc.heightOfString(addrJoined, { width: 470, lineGap: 1.5 }) + 8 : 6;
+          const noteH = destNoteText
+            ? doc.heightOfString(`${L.deliveryNoteLabel} ${destNoteText}`, { width: 470 }) + 6
+            : 0;
+
+          const itemRowHeights: number[] = [];
+          doc.font('Helvetica').fontSize(8.5);
+          for (const ri of resolvedItems) {
+            const h = Math.max(17, doc.heightOfString(ri.description, { width: 325 }) + 7);
+            itemRowHeights.push(h);
+          }
+          const tableH =
+            resolvedItems.length > 0
+              ? 18 + itemRowHeights.reduce((a, b) => a + b, 0) + 20
+              : 24;
+
+          const cardH = headerH + 8 + addrH + noteH + tableH + 6;
+
+          // Page break if card doesn't fit above footer
+          if (slipY + cardH > 748) {
+            slipY = drawDeliverySlipHeader(true);
+          }
+
+          // Card Container
+          const cX = 50;
+          const cW = 495;
+          doc.roundedRect(cX, slipY, cW, cardH, 6).fill('#ffffff');
+          doc.roundedRect(cX, slipY, cW, cardH, 6).strokeColor('#cbd5e1').lineWidth(0.9).stroke();
+
+          // Card Top Header Strip
+          doc.save();
+          doc.roundedRect(cX, slipY, cW, headerH, 6).clip();
+          doc.rect(cX, slipY, cW, headerH).fill('#f1f5f9');
+          doc.restore();
+          doc.save().strokeColor('#e2e8f0').lineWidth(0.7).moveTo(cX, slipY + headerH).lineTo(cX + cW, slipY + headerH).stroke().restore();
+
+          // Status Pill (Right-aligned inside card header)
+          doc.font('Helvetica-Bold').fontSize(7.8);
+          const statusPillW = Math.min(185, doc.widthOfString(statusLabel) + 18);
+          const statusPillX = cX + cW - statusPillW - 10;
+          doc.roundedRect(statusPillX, slipY + 5, statusPillW, 16, 4).fill(stStyle.bg);
+          doc.roundedRect(statusPillX, slipY + 5, statusPillW, 16, 4).strokeColor(stStyle.border).lineWidth(0.7).stroke();
+          doc.fillColor(stStyle.text).text(statusLabel, statusPillX + 9, slipY + 9, {
+            width: statusPillW - 18,
+            align: 'center',
+            lineBreak: false,
+          });
+
+          // Destination Heading (Left inside card header)
+          const destTitle = dest.label?.trim()
+            ? `${L.deliveryAddressItemPrefix} #${dIdx + 1} — ${dest.label.trim()}`
+            : `${L.deliveryAddressItemPrefix} #${dIdx + 1}${dest.company?.trim() ? ` — ${dest.company.trim()}` : dest.recipientName?.trim() ? ` — ${dest.recipientName.trim()}` : ''}`;
+          doc.font('Helvetica-Bold').fontSize(9.2).fillColor('#0f172a')
+            .text(destTitle, cX + 12, slipY + 8, {
+              width: statusPillX - (cX + 20),
+              ellipsis: true,
+              lineBreak: false,
+            });
+
+          let cy = slipY + headerH + 8;
+
+          // Address details
+          if (addrJoined) {
+            doc.font('Helvetica').fontSize(8.5).fillColor('#1e293b')
+              .text(addrJoined, cX + 12, cy, { width: 470, lineGap: 1.5 });
+            cy += addrH;
+          }
+
+          // Optional delivery note
+          if (destNoteText) {
+            doc.font('Helvetica-Bold').fontSize(8).fillColor('#475569')
+              .text(`${L.deliveryNoteLabel} `, cX + 12, cy, { continued: true, width: 470 })
+              .font('Helvetica').fillColor('#475569').text(destNoteText);
+            cy += noteH;
+          }
+
+          // Items & Quantities Mini-Table
+          if (resolvedItems.length > 0) {
+            const tX = cX + 12;
+            const tW = cW - 24;
+            doc.roundedRect(tX, cy, tW, 18, 3).fill('#0f172a');
+            doc.font('Helvetica-Bold').fontSize(7.8).fillColor('#ffffff');
+            doc.text(L.colPos, tX + 6, cy + 5, { width: 24 });
+            doc.text(L.colDesc, tX + 34, cy + 5, { width: 325 });
+            doc.text(L.colQty, tX + 365, cy + 5, { width: 46, align: 'right' });
+            doc.text(L.colUnit, tX + 416, cy + 5, { width: 48, align: 'center' });
+            cy += 18;
+
+            for (let rIdx = 0; rIdx < resolvedItems.length; rIdx++) {
+              const ri = resolvedItems[rIdx];
+              const rh = itemRowHeights[rIdx];
+              if (rIdx % 2 === 1) {
+                doc.rect(tX, cy, tW, rh).fill('#f8fafc');
+              }
+              doc.font('Helvetica').fontSize(8.2).fillColor('#64748b')
+                .text(String(rIdx + 1), tX + 6, cy + 4, { width: 24 });
+              doc.font('Helvetica-Bold').fontSize(8.3).fillColor('#0f172a')
+                .text(ri.description, tX + 34, cy + 4, { width: 325 });
+              doc.font('Helvetica-Bold').fontSize(8.8).fillColor(accentColor)
+                .text(formatQty(ri.quantity), tX + 365, cy + 4, { width: 46, align: 'right' });
+              doc.font('Helvetica').fontSize(8.2).fillColor('#334155')
+                .text(ri.unit, tX + 416, cy + 4, { width: 48, align: 'center' });
+
+              cy += rh;
+              doc.save().strokeColor('#f1f5f9').lineWidth(0.6).moveTo(tX, cy).lineTo(tX + tW, cy).stroke().restore();
+            }
+
+            // Card footer subtotal
+            doc.font('Helvetica').fontSize(8).fillColor('#64748b')
+              .text(L.addressTotalQty, tX + 180, cy + 5, { width: 180, align: 'right' });
+            doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#0f172a')
+              .text(formatQty(destTotalQty), tX + 365, cy + 4.5, { width: 46, align: 'right' });
+          } else {
+            doc.font('Helvetica').fontSize(8).fillColor('#94a3b8')
+              .text(L.noItemsAllocated, cX + 12, cy + 2, { width: 470 });
+          }
+
+          slipY += cardH + 12;
+        }
+
+        // Delivery Slip Summary Box
+        const summaryH = 38;
+        if (slipY + summaryH > 748) {
+          slipY = drawDeliverySlipHeader(true);
+        }
+
+        doc.roundedRect(50, slipY, 495, summaryH, 6).fill('#f8fafc');
+        doc.roundedRect(50, slipY, 495, summaryH, 6).strokeColor(accentColor).lineWidth(0.9).stroke();
+
+        doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#0f172a')
+          .text(L.deliverySummaryTitle, 62, slipY + 7, { width: 470 });
+
+        const statusBreakdown = (Object.entries(statusCounts) as Array<[DeliveryPaymentStatus, number]>)
+          .filter(([, count]) => count > 0)
+          .map(([st, count]) => `${count}× ${L.paymentStatuses[st]}`)
+          .join('  |  ');
+
+        const summaryLine = [
+          `${validDestinations.length} ${L.deliverySummaryAddresses}`,
+          `${formatQty(grandAllocatedUnits)} ${L.deliverySummaryUnits}`,
+          statusBreakdown,
+        ]
+          .filter(Boolean)
+          .join('   •   ');
+
+        doc.font('Helvetica').fontSize(8.2).fillColor('#334155')
+          .text(summaryLine, 62, slipY + 21, { width: 470 });
       }
 
       // --- 8. FOOTER ON ALL PAGES ---
