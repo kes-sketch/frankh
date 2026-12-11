@@ -5,44 +5,14 @@ import { OrderStatus } from '@prisma/client';
 import { slugify, unescapeHtml } from '@/lib/utils';
 import { requireAdmin } from '@/lib/auth';
 import { revalidatePath } from 'next/cache';
-import { v2 as cloudinary } from 'cloudinary';
+import { uploadUrlToR2 } from '@/lib/r2';
 import { getTranslations } from 'next-intl/server';
 
-// Configure Cloudinary
-cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME || process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME,
-  api_key: process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET,
-});
-
 /**
- * Helper to upload an image from a URL to Cloudinary
+ * Helper to upload an image from a URL to Cloudflare R2
  */
 async function uploadImageFromUrlToCloudinary(imageUrl: string): Promise<string | null> {
-  try {
-    const response = await fetch(imageUrl);
-    if (!response.ok) throw new Error(`Failed to fetch image: ${response.statusText}`);
-
-    const arrayBuffer = await response.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-
-    return new Promise<string>((resolve, reject) => {
-      cloudinary.uploader.upload_stream(
-        { folder: 'frankhausgeraete/woocommerce-import' },
-        (error, result) => {
-          if (error || !result) {
-            console.error("Cloudinary upload error:", error);
-            reject(error);
-          } else {
-            resolve(result.secure_url);
-          }
-        }
-      ).end(buffer);
-    });
-  } catch (error) {
-    console.error(`Error downloading/uploading image ${imageUrl}:`, error);
-    return null;
-  }
+  return await uploadUrlToR2(imageUrl, { folder: 'woocommerce-import' });
 }
 
 

@@ -3,14 +3,7 @@
 import prisma from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth';
 import { revalidatePath } from 'next/cache';
-import { v2 as cloudinary } from 'cloudinary';
-
-// Configure Cloudinary
-cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME || process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME,
-  api_key: process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET,
-});
+import { uploadBufferToR2 } from '@/lib/r2';
 
 export async function getMediaList(page = 1, limit = 24, search = '', mediaType = 'all', dateFilter = 'all') {
   await requireAdmin();
@@ -151,14 +144,10 @@ export async function uploadMediaAction(formData: FormData) {
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
 
-    const secureUrl = await new Promise<string>((resolve, reject) => {
-      cloudinary.uploader.upload_stream(
-        { folder: 'topkaminbrennstoffe/media' },
-        (error, result) => {
-          if (error || !result) reject(error);
-          else resolve(result.secure_url);
-        }
-      ).end(buffer);
+    const secureUrl = await uploadBufferToR2(buffer, {
+      folder: 'media',
+      filename: file.name,
+      contentType: file.type,
     });
 
     // Create media entry
@@ -211,14 +200,10 @@ export async function uploadMultipleMediaAction(formData: FormData) {
         const arrayBuffer = await file.arrayBuffer();
         const buffer = Buffer.from(arrayBuffer);
 
-        const secureUrl = await new Promise<string>((resolve, reject) => {
-          cloudinary.uploader.upload_stream(
-            { folder: 'topkaminbrennstoffe/media' },
-            (error, result) => {
-              if (error || !result) reject(error);
-              else resolve(result.secure_url);
-            }
-          ).end(buffer);
+        const secureUrl = await uploadBufferToR2(buffer, {
+          folder: 'media',
+          filename: file.name,
+          contentType: file.type,
         });
 
         const media = await prisma.media.create({

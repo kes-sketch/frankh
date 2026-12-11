@@ -31,7 +31,12 @@ export default function imageLoader({
     targetWidth = 1600;
   }
 
-  // 1. Cloudinary on-the-fly CDN transformation
+  // 0. Cloudflare R2 images are already pre-optimized WebP served via Cloudflare's global edge CDN
+  if (src.includes('.r2.dev/') || src.includes('.r2.cloudflarestorage.com/')) {
+    return src;
+  }
+
+  // 1. Cloudinary on-the-fly CDN transformation (legacy fallback)
   if (src.includes('res.cloudinary.com') && src.includes('/image/upload/')) {
     // Injecter les transformations Cloudinary: f_auto,q_auto:good,c_limit,w_${targetWidth}
     const transform = `f_auto,q_auto:good,c_limit,w_${targetWidth}`;

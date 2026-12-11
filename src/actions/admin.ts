@@ -3,16 +3,10 @@
 import { revalidatePath, updateTag as refreshCacheTag } from 'next/cache';
 import { getTranslations } from 'next-intl/server';
 import prisma from '@/lib/prisma';
-import { v2 as cloudinary } from 'cloudinary';
+import { uploadBufferToR2 } from '@/lib/r2';
 import { requireAdmin } from '@/lib/auth';
 
-cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME || process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME,
-  api_key: process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET,
-});
-
-// --- CLOUDINARY UPLOAD ---
+// --- CLOUDFLARE R2 UPLOAD ---
 export async function uploadImage(formData: FormData) {
   await requireAdmin();
   const file = formData.get('file') as File;
@@ -21,19 +15,16 @@ export async function uploadImage(formData: FormData) {
   const arrayBuffer = await file.arrayBuffer();
   const buffer = Buffer.from(arrayBuffer);
 
-  return new Promise<string>((resolve, reject) => {
-    cloudinary.uploader.upload_stream(
-      { folder: 'topkaminbrennstoffe' },
-      (error, result) => {
-        if (error || !result) {
-          console.error("Erreur d'upload Cloudinary:", error);
-          reject(error);
-        } else {
-          resolve(result.secure_url);
-        }
-      }
-    ).end(buffer);
-  });
+  try {
+    return await uploadBufferToR2(buffer, {
+      folder: 'uploads',
+      filename: file.name,
+      contentType: file.type,
+    });
+  } catch (error) {
+    console.error("Erreur d'upload Cloudflare R2:", error);
+    throw error;
+  }
 }
 
 // --- BRANDS ---

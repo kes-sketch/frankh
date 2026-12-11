@@ -3,13 +3,7 @@
 import prisma from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth';
 import { revalidatePath } from 'next/cache';
-import { v2 as cloudinary } from 'cloudinary';
-
-cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME || process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME,
-  api_key: process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET,
-});
+import { deleteFromR2ByUrl } from '@/lib/r2';
 
 export async function getTrashedProducts() {
   await requireAdmin();
@@ -97,35 +91,12 @@ export async function permanentlyDeleteMedia(id: string) {
     const media = await prisma.media.findUnique({ where: { id } });
     if (!media) return { success: false, error: 'Média introuvable' };
 
-    // Try to extract public_id from Cloudinary URL to delete it from Cloudinary
-    // Format is usually: https://res.cloudinary.com/.../upload/v.../folder/filename.ext
-    const urlParts = media.url.split('/');
-    const filenameWithExt = urlParts[urlParts.length - 1];
-    const filename = filenameWithExt.split('.')[0];
-    const folder = urlParts[urlParts.length - 2]; 
-    
-    // Assuming standard upload config without complex nested folders, just topkaminbrennstoffe/media
-    let publicId = filename;
-    if (folder && folder !== 'upload' && !folder.startsWith('v')) {
-       // if we have a folder structure
-       const indexOfUpload = urlParts.indexOf('upload');
-       if (indexOfUpload !== -1) {
-         // skip upload and version
-         const pathParts = urlParts.slice(indexOfUpload + 2);
-         publicId = pathParts.join('/').split('.')[0];
-       }
-    }
-
+    // Delete object from Cloudflare R2 if hosted on R2
     try {
-      await new Promise((resolve, reject) => {
-        cloudinary.uploader.destroy(publicId, (error, result) => {
-          if (error) reject(error);
-          else resolve(result);
-        });
-      });
+      await deleteFromR2ByUrl(media.url);
     } catch (e) {
-      console.error('Cloudinary delete error:', e);
-      // We proceed to delete from DB anyway
+      console.error('R2 delete error:', e);
+      // Proceed to delete from DB anyway
     }
 
     await prisma.media.delete({ where: { id } });

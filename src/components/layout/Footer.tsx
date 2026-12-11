@@ -46,7 +46,7 @@ export default function Footer({
   footerHeadingColor = '#111827',
   footerAddress1 = 'Wildbader Straße 51 75394 Oberreichenbach Deutschland',
   footerCopyright = '© 2025 Frank Hausgeräte e.K. Alle Rechte vorbehalten.',
-  footerLogoImage = 'https://res.cloudinary.com/zgshdhdu/image/upload/v1795391212/topkaminbrennstoffe/media/gl0t7qisrv0klazsqtav.png',
+  footerLogoImage = 'https://pub-518097c746ad469d8fc445759646df33.r2.dev/migrated/04f3dbe36394a59ac94b.webp',
   footerDescription = 'Legen großen Wert auf Qualität, Kundenzufriedenheit und eine transparente Geschäftsabwicklung. Mit einer umfangreichen Auswahl an Produkten aus den Bereichen Haushaltsgeräte, Unterhaltungselektronik und Klimaanlagen bieten wir Ihnen alles, was Sie für Ihr Zuhause und Ihre Freizeit benötigen.',
 }: FooterProps) {
   // Mobile accordion state for collapsible footer sections on small screens
@@ -58,7 +58,7 @@ export default function Footer({
 
   const logoSrc = footerLogoImage && footerLogoImage !== '/logo.png' && footerLogoImage !== '/logo.jpg' && !footerLogoImage.includes('logo-flame')
     ? footerLogoImage
-    : 'https://res.cloudinary.com/zgshdhdu/image/upload/v1795391212/topkaminbrennstoffe/media/gl0t7qisrv0klazsqtav.png';
+    : 'https://pub-518097c746ad469d8fc445759646df33.r2.dev/migrated/04f3dbe36394a59ac94b.webp';
 
   return (
     <footer 
