@@ -1,8 +1,19 @@
 'use server';
 
-import { revalidatePath } from 'next/cache';
+import { revalidatePath, unstable_cache, updateTag } from 'next/cache';
 import prisma from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth';
+
+const getCachedPublishedPageBySlug = (slug: string) =>
+  unstable_cache(
+    async () => {
+      const page = await prisma.page.findUnique({ where: { slug } });
+      if (!page || !page.isPublished) return null;
+      return page;
+    },
+    ['cms-page-by-slug', slug.toLowerCase()],
+    { tags: ['pages', `page-${slug.toLowerCase()}`], revalidate: 3600 }
+  )();
 
 export async function getPages() {
   await requireAdmin();
@@ -34,10 +45,7 @@ export async function getPage(id: string) {
 export async function getPageBySlug(slug: string) {
   try {
     if (!slug || typeof slug !== 'string') return { success: true, data: null };
-    const page = await prisma.page.findUnique({
-      where: { slug }
-    });
-    if (!page || !page.isPublished) return { success: true, data: null };
+    const page = await getCachedPublishedPageBySlug(slug);
     return { success: true, data: page };
   } catch (error: any) {
     console.error("Error fetching page by slug:", error);
@@ -69,6 +77,7 @@ export async function createPage(data: {
         metaKeywords: data.metaKeywords || null,
       }
     });
+    updateTag('pages');
     revalidatePath('/admin/pages');
     revalidatePath(`/${data.slug}`);
     return { success: true, data: newPage };
@@ -94,6 +103,7 @@ export async function updatePage(id: string, data: {
       where: { id },
       data
     });
+    updateTag('pages');
     revalidatePath('/admin/pages');
     if (page.slug) {
       revalidatePath(`/${page.slug}`);
@@ -111,6 +121,7 @@ export async function deletePage(id: string) {
     const page = await prisma.page.delete({
       where: { id }
     });
+    updateTag('pages');
     revalidatePath('/admin/pages');
     if (page.slug) {
       revalidatePath(`/${page.slug}`);

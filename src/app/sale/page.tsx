@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import ProductCard from '@/components/shop/ProductCard';
 
-export const revalidate = 300;
+export const revalidate = 3600;
 
 export default async function SaleProductsPage() {
   const t = await getTranslations('SaleProducts');

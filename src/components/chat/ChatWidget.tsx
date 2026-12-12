@@ -111,7 +111,7 @@ export default function ChatWidget({ enabled, storeName, storeIcon }: ChatWidget
       if (msgs.length > messages.length) {
         setMessages(msgs);
       }
-    }, 8000); // Poll every 8 seconds while visible
+    }, 15000); // Poll every 15 seconds while visible
 
     return () => clearInterval(interval);
   }, [isOpen, sessionId, messages.length, guestId]);

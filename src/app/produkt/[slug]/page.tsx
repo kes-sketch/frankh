@@ -1,10 +1,8 @@
-import prisma from '@/lib/prisma';
 import { notFound, permanentRedirect } from 'next/navigation';
 import Link from 'next/link';
 import ProductPageClient from '@/components/product/ProductPageClient';
 import Price from '@/components/Price';
 import ProductReviews from '@/components/product/ProductReviews';
-import { createClient } from '@/utils/supabase/server';
 import { getTranslations } from 'next-intl/server';
 import { safeJsonLd } from '@/lib/security';
 
@@ -15,11 +13,15 @@ import {
   getCachedSettings,
   getCachedRelatedProducts,
   getCachedServiceProducts,
+  getCachedShippingZones,
 } from '@/lib/cache';
 import { isProductEligibleForServices } from '@/lib/services';
 import { getCategoryCanonicalPath } from '@/lib/categories';
 import { SITE_URL } from '@/lib/site';
 import Image from "next/image";
+
+// Enable 1-hour ISR caching at the edge for all 1,600+ product pages (massive Postgres egress reduction)
+export const revalidate = 3600;
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
@@ -87,23 +89,24 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
 
   // Related products (same category)
   const categoryIds = (product as any).categories?.map((c: any) => c.id) || [];
-  const relatedProducts = await getCachedRelatedProducts(categoryIds, product.id);
+  const [relatedProducts, shippingZones] = await Promise.all([
+    getCachedRelatedProducts(categoryIds, product.id),
+    getCachedShippingZones(),
+  ]);
 
-  // Lowest shipping rate for DE (default)
-  const deZone = await prisma.shippingZone.findFirst({
-    where: { name: { in: ['DE', 'Deutschland', 'PT', 'Portugal'] }, isActive: true },
-    include: { methods: { where: { isActive: true }, orderBy: { rate: 'asc' } } }
-  });
-  const lowestShippingRate = deZone?.methods?.[0]?.rate ?? 0;
+  // Lowest shipping rate for DE (from 1-hour cached shipping zones — 0 extra DB queries)
+  const deZone = (shippingZones || []).find((z: any) =>
+    ['DE', 'Deutschland', 'PT', 'Portugal'].includes(z.name)
+  );
+  const sortedRates = (deZone?.methods || [])
+    .map((m: any) => Number(m.rate))
+    .filter((r: number) => Number.isFinite(r))
+    .sort((a: number, b: number) => a - b);
+  const lowestShippingRate = sortedRates[0] ?? 0;
 
   // Canonical category path for SEO (/produkt-kategorie/...)
   const primaryCat = (product as any).categories?.[0];
   const primaryCatPath = primaryCat ? await getCategoryCanonicalPath(primaryCat.id) : null;
-
-  // Check if logged in
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  const isLoggedIn = !!user;
 
   const storeName = process.env.NEXT_PUBLIC_STORE_NAME || 'Frank Hausgeräte';
 
@@ -286,7 +289,6 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
             productTitle={product.title}
             reviews={(product as any).reviews || []}
             description={product.description}
-            isLoggedIn={isLoggedIn}
           />
 
           {/* Related Products Section */}

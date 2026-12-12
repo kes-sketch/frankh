@@ -70,9 +70,27 @@ export default function NotificationBell({ isAdmin = false, userId }: Notificati
   };
 
   useEffect(() => {
+    // Do not query DB at all for anonymous storefront visitors without a chat session
+    if (!isAdmin && !userId && !guestId) return;
+
     fetchNotifications();
-    const interval = setInterval(fetchNotifications, 10000);
-    return () => clearInterval(interval);
+    const pollMs = isAdmin ? 45000 : 60000;
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchNotifications();
+    }, pollMs);
+
+    const onVisible = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        fetchNotifications();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [isAdmin, userId, guestId]);
 
   useEffect(() => {

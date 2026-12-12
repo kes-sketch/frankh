@@ -11,7 +11,7 @@ import { SITE_URL } from '@/lib/site';
 import { getCategoryByPathSegments, getCategoryCanonicalPath } from '@/lib/categories';
 import { Metadata } from 'next';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 1800;
 
 const isUuid = (str: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(str);
@@ -176,8 +176,8 @@ export default async function CatchAllPage({
                         key={item.slug}
                         href={`/${item.slug}`}
                         className={`inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs sm:text-xs font-bold whitespace-nowrap transition-all shadow-xs ${isActive
-                            ? 'bg-red-600 text-white shadow-red-600/30 ring-2 ring-red-400/50'
-                            : 'bg-white text-stone-700 hover:bg-stone-100 hover:text-stone-900 border border-stone-200/90'
+                          ? 'bg-red-600 text-white shadow-red-600/30 ring-2 ring-red-400/50'
+                          : 'bg-white text-stone-700 hover:bg-stone-100 hover:text-stone-900 border border-stone-200/90'
                           }`}
                       >
                         <span className="text-sm sm:text-base">{item.icon}</span>

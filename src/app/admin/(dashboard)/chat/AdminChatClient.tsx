@@ -38,11 +38,11 @@ export default function AdminChatClient({ initialSessions }: { initialSessions: 
       } catch (err) {
         console.error('Polling sessions failed', err);
       }
-    }, 15000);
+    }, 30000);
     return () => clearInterval(interval);
   }, []);
 
-  // Fetch and poll messages for the active session (every 8s, paused when tab is hidden)
+  // Fetch and poll messages for the active session (every 15s, paused when tab is hidden)
   useEffect(() => {
     if (!activeSessionId) {
       setMessages([]);
@@ -63,7 +63,7 @@ export default function AdminChatClient({ initialSessions }: { initialSessions: 
     };
 
     fetchMessages(true);
-    const interval = setInterval(() => fetchMessages(false), 8000);
+    const interval = setInterval(() => fetchMessages(false), 15000);
     return () => {
       isMounted = false;
       clearInterval(interval);
@@ -263,8 +263,8 @@ export default function AdminChatClient({ initialSessions }: { initialSessions: 
                 type="button"
                 onClick={() => setActiveSessionId(s.id)}
                 className={`w-full text-left p-3.5 transition flex items-start gap-3 relative ${isActive
-                    ? 'bg-orange-50/80 border-l-4 border-l-orange-600'
-                    : 'hover:bg-gray-100/70 border-l-4 border-l-transparent bg-white'
+                  ? 'bg-orange-50/80 border-l-4 border-l-orange-600'
+                  : 'hover:bg-gray-100/70 border-l-4 border-l-transparent bg-white'
                   }`}
               >
                 {/* Guest Avatar */}
@@ -295,8 +295,8 @@ export default function AdminChatClient({ initialSessions }: { initialSessions: 
                       {lastMessage || t('no_messages') || 'Keine Nachrichten'}
                     </p>
                     <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full flex-shrink-0 ${s.status === 'OPEN'
-                        ? 'bg-green-100 text-green-700'
-                        : 'bg-gray-200 text-gray-600'
+                      ? 'bg-green-100 text-green-700'
+                      : 'bg-gray-200 text-gray-600'
                       }`}>
                       {s.status}
                     </span>
@@ -333,8 +333,8 @@ export default function AdminChatClient({ initialSessions }: { initialSessions: 
                       {activeSession.guestName || `${t('guest') || 'Gast'} #${activeSession.guestId?.substring(0, 6)}`}
                     </h3>
                     <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${activeSession.status === 'OPEN'
-                        ? 'bg-green-100 text-green-700'
-                        : 'bg-gray-200 text-gray-600'
+                      ? 'bg-green-100 text-green-700'
+                      : 'bg-gray-200 text-gray-600'
                       }`}>
                       {activeSession.status}
                     </span>
@@ -402,8 +402,8 @@ export default function AdminChatClient({ initialSessions }: { initialSessions: 
 
                     <div
                       className={`max-w-[75%] sm:max-w-[65%] rounded-2xl px-4 py-2.5 text-sm shadow-xs leading-relaxed break-words whitespace-pre-wrap ${isAdmin
-                          ? 'bg-orange-600 text-white rounded-br-none'
-                          : 'bg-white border border-gray-200 text-gray-900 rounded-bl-none'
+                        ? 'bg-orange-600 text-white rounded-br-none'
+                        : 'bg-white border border-gray-200 text-gray-900 rounded-bl-none'
                         }`}
                     >
                       {msg.content}

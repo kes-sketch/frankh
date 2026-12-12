@@ -6,6 +6,7 @@ import ShopPagination from '@/components/shop/ShopPagination';
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import { getCachedShopFilterMetadata } from '@/lib/cache';
+import { getCachedAllCategories } from '@/lib/categories';
 
 const storeName = process.env.NEXT_PUBLIC_STORE_NAME || "FRANK HAUSGERÄTE";
 
@@ -27,13 +28,10 @@ export async function generateMetadata({
 
   if (categories.length === 1) {
     const rawCat = categories[0];
-    const orCond: any[] = [{ slug: rawCat }];
-    if (isUuid(rawCat)) {
-      orCond.push({ id: rawCat });
-    }
-    const category = await prisma.category.findFirst({
-      where: { OR: orCond }
-    });
+    const allCats = await getCachedAllCategories();
+    const category = allCats.find(
+      (c) => c.slug === rawCat || (isUuid(rawCat) && c.id === rawCat)
+    );
 
     if (category) {
       return {

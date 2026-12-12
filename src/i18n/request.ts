@@ -1,41 +1,37 @@
 import { getRequestConfig } from 'next-intl/server';
 import { headers } from 'next/headers';
-import prisma from '@/lib/prisma';
+import { getCachedSettings } from '@/lib/cache';
 
 export default getRequestConfig(async () => {
-  let pathname = '/';
-  try {
-    const headersList = await headers();
-    pathname = headersList.get('x-pathname') || '/';
-  } catch (error) {
-    pathname = '/';
-  }
-
-  const isAdminRoute = pathname.startsWith('/admin');
-
-  // Fetch settings from DB
+  // Fetch language settings from 1-hour cached settings (avoids 2 uncached DB queries on every single page!)
   let activeLanguage = 'de';
   let translationScope = 'all'; // 'frontend_only', 'admin_only', 'all'
 
   try {
-    const langSetting = await prisma.setting.findUnique({ where: { key: 'active_language' } });
-    const scopeSetting = await prisma.setting.findUnique({ where: { key: 'translation_scope' } });
-    
-    if (langSetting) activeLanguage = langSetting.value;
-    if (scopeSetting) translationScope = scopeSetting.value;
+    const settings = await getCachedSettings();
+    if (settings.active_language) activeLanguage = settings.active_language;
+    if (settings.translation_scope) translationScope = settings.translation_scope;
   } catch (error) {
-    console.error("Failed to fetch i18n settings", error);
+    console.error('Failed to fetch cached i18n settings', error);
   }
 
-  // Determine locale based on scope options
-  let locale = 'de'; // default fallback for FRANK HAUSGERÄTE
-
-  if (translationScope === 'all') {
-    locale = activeLanguage;
-  } else if (translationScope === 'frontend_only') {
-    locale = isAdminRoute ? 'de' : activeLanguage;
-  } else if (translationScope === 'admin_only') {
-    locale = isAdminRoute ? activeLanguage : 'de';
+  // Only inspect request headers when scope actually differs between admin and storefront.
+  // Calling headers() unconditionally forces EVERY page in Next.js to opt out of ISR / edge caching!
+  let locale = activeLanguage || 'de';
+  if (translationScope !== 'all') {
+    let pathname = '/';
+    try {
+      const headersList = await headers();
+      pathname = headersList.get('x-pathname') || '/';
+    } catch {
+      pathname = '/';
+    }
+    const isAdminRoute = pathname.startsWith('/admin');
+    if (translationScope === 'frontend_only') {
+      locale = isAdminRoute ? 'de' : activeLanguage;
+    } else if (translationScope === 'admin_only') {
+      locale = isAdminRoute ? activeLanguage : 'de';
+    }
   }
 
   let messages;
@@ -55,6 +51,6 @@ export default getRequestConfig(async () => {
 
   return {
     locale,
-    messages
+    messages,
   };
 });

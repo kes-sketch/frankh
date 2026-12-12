@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { submitReview } from '@/actions/reviews';
+import { useState, useEffect } from 'react';
+import { submitReview, checkReviewAuth } from '@/actions/reviews';
 import { useTranslations, useLocale } from 'next-intl';
 // import DOMPurify from 'isomorphic-dompurify'; // Removed to avoid Vercel 500 error
 import SafeHTML from '@/components/SafeHTML';
@@ -19,7 +19,7 @@ type ProductReviewsProps = {
   productTitle?: string;
   reviews: Review[];
   description?: string | null;
-  isLoggedIn: boolean;
+  isLoggedIn?: boolean;
 };
 
 const Star = ({ filled = true }: { filled?: boolean }) => (
@@ -32,14 +32,23 @@ const Star = ({ filled = true }: { filled?: boolean }) => (
   </svg>
 );
 
-export default function ProductReviews({ productId, productTitle, reviews, description, isLoggedIn }: ProductReviewsProps) {
+export default function ProductReviews({ productId, productTitle, reviews, description, isLoggedIn: initialIsLoggedIn }: ProductReviewsProps) {
   const [activeTab, setActiveTab] = useState<'desc' | 'reviews'>('desc');
+  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(Boolean(initialIsLoggedIn));
+  const [checkedAuth, setCheckedAuth] = useState<boolean>(initialIsLoggedIn !== undefined);
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState({ type: '', text: '' });
   const t = useTranslations('Product');
   const locale = useLocale();
+
+  useEffect(() => {
+    if (activeTab === 'reviews' && !checkedAuth) {
+      setCheckedAuth(true);
+      checkReviewAuth().then(setIsLoggedIn).catch(() => setIsLoggedIn(false));
+    }
+  }, [activeTab, checkedAuth]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -53,7 +53,7 @@ export const getCachedSettings = unstable_cache(
 // A common pattern is a factory function:
 export const getCachedProductBySlug = async (slug: string) => {
   let decodedSlug = slug;
-  try { decodedSlug = decodeURIComponent(slug); } catch (e) {}
+  try { decodedSlug = decodeURIComponent(slug); } catch (e) { }
 
   return unstable_cache(
     async () => {
@@ -84,23 +84,59 @@ export const getCachedProductBySlug = async (slug: string) => {
         orConditions.push({ id: slug });
       }
 
+      const productDetailInclude = {
+        categories: {
+          select: { id: true, name: true, slug: true, parentId: true },
+        },
+        Product_ForceSales_A: {
+          select: {
+            id: true,
+            title: true,
+            slug: true,
+            price: true,
+            compareAtPrice: true,
+            images: true,
+            discountLabel: true,
+          },
+        },
+        Product_SaleTogether_A: {
+          select: {
+            id: true,
+            title: true,
+            slug: true,
+            price: true,
+            compareAtPrice: true,
+            images: true,
+            discountLabel: true,
+          },
+        },
+        brand: {
+          select: { id: true, name: true, slug: true, logo: true },
+        },
+        tags: {
+          select: { id: true, name: true, slug: true },
+        },
+        reviews: {
+          where: { isApproved: true },
+          orderBy: { createdAt: 'desc' as const },
+          select: {
+            id: true,
+            productId: true,
+            rating: true,
+            comment: true,
+            createdAt: true,
+            reviewerName: true,
+            user: { select: { email: true } },
+          },
+        },
+      };
+
       let product = await prisma.product.findFirst({
-        where: { 
+        where: {
           isDeleted: false,
           OR: orConditions
         },
-        include: {
-          categories: true,
-          Product_ForceSales_A: true,
-          Product_SaleTogether_A: true,
-          brand: true,
-          tags: true,
-          reviews: {
-            where: { isApproved: true },
-            orderBy: { createdAt: 'desc' },
-            include: { user: { select: { email: true } } }
-          }
-        }
+        include: productDetailInclude,
       });
 
       // SEO Migration Fallback 1: If not found, check if a product exists with slug matching `${decodedSlug}-*` (suffix appended during WP/WooCommerce import)
@@ -113,18 +149,7 @@ export const getCachedProductBySlug = async (slug: string) => {
               { slug: { startsWith: `${reEncodedLower}-`, mode: 'insensitive' } }
             ]
           },
-          include: {
-            categories: true,
-            Product_ForceSales_A: true,
-            Product_SaleTogether_A: true,
-            brand: true,
-            tags: true,
-            reviews: {
-              where: { isApproved: true },
-              orderBy: { createdAt: 'desc' },
-              include: { user: { select: { email: true } } }
-            }
-          }
+          include: productDetailInclude,
         });
       }
 
@@ -140,18 +165,7 @@ export const getCachedProductBySlug = async (slug: string) => {
               { slug: { equals: strippedReEncoded, mode: 'insensitive' } }
             ]
           },
-          include: {
-            categories: true,
-            Product_ForceSales_A: true,
-            Product_SaleTogether_A: true,
-            brand: true,
-            tags: true,
-            reviews: {
-              where: { isApproved: true },
-              orderBy: { createdAt: 'desc' },
-              include: { user: { select: { email: true } } }
-            }
-          }
+          include: productDetailInclude,
         });
       }
 
@@ -178,20 +192,26 @@ export const getCachedProductBySlug = async (slug: string) => {
 };
 
 export const getCachedRelatedProducts = async (categoryIds: string[], excludeProductId: string) => {
-  // Sort IDs so the cache key is consistent
+  if (!categoryIds || categoryIds.length === 0) return [];
+  // Cache by category set ONLY (reused across all products in the same category instead of 1,600+ distinct cache keys)
+  // and select lightweight card fields only (never transfer full HTML descriptions or variation JSON)
   const sortedIds = [...categoryIds].sort();
-  return unstable_cache(
-    async () => prisma.product.findMany({
-      where: { 
-        categories: { some: { id: { in: categoryIds } } }, 
-        id: { not: excludeProductId } 
-      },
-      include: { categories: true },
-      take: 4,
-    }),
-    ['related-products', sortedIds.join(','), excludeProductId],
+  const pool = await unstable_cache(
+    async () =>
+      prisma.product.findMany({
+        where: {
+          isDeleted: false,
+          categories: { some: { id: { in: sortedIds } } },
+        },
+        select: PRODUCT_CARD_SELECT,
+        orderBy: { createdAt: 'desc' },
+        take: 6,
+      }),
+    ['related-products-by-cat', sortedIds.join(',')],
     { tags: ['products'], revalidate: 3600 }
   )();
+
+  return pool.filter((p) => p.id !== excludeProductId).slice(0, 4);
 };
 
 // Minimal projection for product cards/catalogs — excludes heavy HTML description, attributes and logs
@@ -499,7 +519,11 @@ export const getCachedShopFilterMetadata = unstable_cache(
   async () => {
     const [allCategories, priceAgg, allBrands, settingsDb] = await Promise.all([
       prisma.category.findMany({
-        include: {
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          parentId: true,
           _count: {
             select: { products: { where: { isDeleted: false } } }
           }
@@ -512,7 +536,10 @@ export const getCachedShopFilterMetadata = unstable_cache(
         _max: { price: true }
       }),
       prisma.brand.findMany({
-        include: {
+        select: {
+          id: true,
+          name: true,
+          slug: true,
           _count: {
             select: { products: { where: { isDeleted: false } } }
           }

@@ -8,6 +8,15 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-
 
 // --- Client Actions ---
 
+export async function checkReviewAuth(): Promise<boolean> {
+  try {
+    await requireAuth();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function submitReview(productId: string, rating: number, comment: string) {
   let user;
   try {
